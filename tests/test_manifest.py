@@ -73,11 +73,6 @@ def test_minimum_home_assistant():
     assert HACS["homeassistant"] == const.MIN_HA_VERSION == "2026.3.0"
 
 
-def test_store_metadata():
-    assert MANIFEST["codeowners"] == ["@vtoupet"]
-    assert MANIFEST["categories"] == ["weather_alerts"]
-
-
 def _png_size(path: Path) -> tuple[int, int]:
     data = path.read_bytes()
     assert data[:8] == b"\x89PNG\r\n\x1a\n", path

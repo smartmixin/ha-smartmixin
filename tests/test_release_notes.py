@@ -60,10 +60,40 @@ def test_missing_version_is_refused(version):
         release_notes.section(version, CHANGELOG)
 
 
-def test_an_empty_section_is_refused():
-    text = "## [1.0.0] - 2027-01-01\n\n## [0.9.0] - 2026-12-01\n\nOld.\n"
+@pytest.mark.parametrize("body", ["", "### Added\n\n"])
+def test_an_empty_section_is_refused(body):
+    text = f"## [1.0.0] - 2027-01-01\n\n{body}## [0.9.0] - 2026-12-01\n\nOld.\n"
     with pytest.raises(release_notes.ReleaseError, match="empty"):
         release_notes.section("1.0.0", text)
+
+
+def test_an_impossible_date_is_refused():
+    with pytest.raises(release_notes.ReleaseError, match="not dated"):
+        release_notes.section("1.0.0", "## [1.0.0] - 2027-13-45\n\nFirst.\n")
+
+
+def test_a_comment_in_a_code_block_does_not_end_the_section():
+    text = "## [1.0.0] - 2027-01-01\n\n```sh\n## stop first\nha core stop\n```\n"
+    assert release_notes.section("1.0.0", text) == "```sh\n## stop first\nha core stop\n```\n"
+
+
+def test_only_version_links_are_left_out():
+    text = (
+        "## [1.0.0] - 2027-01-01\n\nSee [the docs].\n\n[the docs]: https://example.test/docs\n"
+        "[1.0.0]: https://example.test/v1.0.0\n[Unreleased]: https://example.test/compare\n"
+    )
+    assert release_notes.section("1.0.0", text) == (
+        "See [the docs].\n\n[the docs]: https://example.test/docs\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [("0.1.0-beta.1", False), ("0.9.0", False), ("1.0.0", False), ("1.1.0-beta.1", True)],
+)
+def test_which_versions_are_prereleases(version, expected):
+    """HACS installs the default branch while a repository has only pre-releases."""
+    assert release_notes.is_prerelease(version) is expected
 
 
 @pytest.fixture
@@ -78,6 +108,11 @@ def repo(tmp_path):
 def test_matching_tag_prints_the_notes(repo, capsys):
     assert release_notes.main(["v0.1.0-beta.1"], root=repo) == 0
     assert capsys.readouterr().out == "Live uploads.\n"
+
+
+def test_prerelease_question_for_the_workflow(repo, capsys):
+    assert release_notes.main(["--prerelease", "v0.1.0-beta.1"], root=repo) == 0
+    assert capsys.readouterr().out == "false\n"
 
 
 @pytest.mark.parametrize("tag", ["v0.1.0", "v0.1.0-beta.2", "0.1.0-beta.1", "v0.1.0-beta.10"])

@@ -6,7 +6,7 @@ All notable changes to this integration are documented here. The format follows
 
 ## [0.1.0-beta.1] - Unreleased
 
-First beta, in progress. Nothing is uploaded yet.
+First beta.
 
 ### Added
 

@@ -37,9 +37,12 @@ SmartMixin backend checkout:
 
 ### Release
 
-1. In a pull request, set `version` in `custom_components/smartmixin/manifest.json` and date its
-   section in `CHANGELOG.md` (`## [0.1.0-beta.1] - 2027-01-10`).
+1. In a pull request, set `version` in `custom_components/smartmixin/manifest.json`, and finish
+   and date its section in `CHANGELOG.md` (`## [0.1.0-beta.1] - 2027-01-10`): it becomes the
+   text of the release.
 2. After the merge, tag that commit of `master` `v` + the version, and push the tag.
 
 The release workflow runs the CI again, checks that the tag, the manifest and the changelog
-agree, and publishes the GitHub Release. A `-beta.N` version is published as a pre-release.
+agree, and publishes the GitHub Release. From 1.0.0 on, a `-beta.N` version is published as a
+pre-release, which HACS only offers to users who ask for it. Earlier versions are all betas and
+are normal releases: with nothing but pre-releases, HACS would install `master` instead.

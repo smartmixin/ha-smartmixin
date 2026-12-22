@@ -1,8 +1,9 @@
 # Release on a tag of a master commit, vX.Y.Z or vX.Y.Z-beta.N: run the whole CI on it, check
 # the tag against manifest.json and the dated CHANGELOG section, publish a GitHub Release.
 #
-# There is no file to attach: HACS installs custom_components/smartmixin from the tag. A beta is
-# published as a GitHub pre-release.
+# There is no file to attach: HACS installs custom_components/smartmixin from the tag of the
+# newest release. It ignores pre-releases, and installs master when there is nothing else, so
+# versions before 1.0.0 are normal releases, betas included (tools/release_notes.py).
 
 name: Release
 
@@ -43,10 +44,7 @@ jobs:
           esac
       - name: Create the GitHub Release
         run: |
-          case "${GITHUB_REF_NAME}" in
-            *-beta.*) kind=--prerelease;;
-            *) kind=--latest;;
-          esac
-          gh release create "${GITHUB_REF_NAME}" --verify-tag "$kind" \
+          prerelease=$(python tools/release_notes.py --prerelease "${GITHUB_REF_NAME}")
+          gh release create "${GITHUB_REF_NAME}" --verify-tag "--prerelease=${prerelease}" \
             --title "SmartMixin for Home Assistant ${GITHUB_REF_NAME#v}" \
             --notes-file "${RUNNER_TEMP}/notes.md"
