@@ -22,9 +22,11 @@ from custom_components.smartmixin.api import (
     user_agent,
 )
 
+from .conftest import KEY, logged
 from .test_api import COUNTS, STATE
 
-KEY = "abcd1234efgh5678jkmn90pq"
+pytestmark = pytest.mark.usefixtures("key_never_logged")
+
 VERSION = "0.1.0"
 SPEC_DIR = Path(__file__).parent / "fixtures" / "backend" / "homeassistant-spec"
 SPEC = {c["name"]: c for c in json.loads((SPEC_DIR / "manifest.json").read_text("utf-8"))["cases"]}
@@ -71,11 +73,9 @@ async def client(hass, server):
     )
 
 
-@pytest.fixture(autouse=True)
-def no_key_in_logs(caplog):
-    caplog.set_level(logging.DEBUG)
-    yield
-    assert KEY not in caplog.text
+async def test_the_log_check_sees_what_a_test_logs(caplog):
+    logging.getLogger("custom_components.smartmixin").debug("canary %s", "x")
+    assert "custom_components.smartmixin canary x" in logged(caplog)
 
 
 async def test_get_state(client, server):

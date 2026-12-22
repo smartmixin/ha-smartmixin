@@ -36,9 +36,18 @@ def server_state() -> dict[str, Any]:
     }
 
 
+def logged(caplog: pytest.LogCaptureFixture) -> str:
+    """What the setup and the test itself logged. ``caplog.text`` only holds the current phase:
+    in a fixture's teardown, nothing of the test."""
+    formatter = logging.Formatter("%(name)s %(message)s")
+    records = [r for phase in ("setup", "call") for r in caplog.get_records(phase)]
+    return "\n".join(formatter.format(record) for record in records)
+
+
 @pytest.fixture
 def key_never_logged(caplog):
     caplog.set_level(logging.DEBUG)
     yield
+    text = logged(caplog)
     for key in (KEY, OTHER_KEY):
-        assert key not in caplog.text
+        assert key not in text

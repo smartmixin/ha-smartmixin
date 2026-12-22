@@ -7,13 +7,19 @@ import os
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError, ConfigEntryNotReady
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed,
+    ConfigEntryError,
+    ConfigEntryNotReady,
+    HomeAssistantError,
+)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.loader import async_get_integration
 
 from . import contract
-from .api import ActionKind, InvalidServerUrlError, SmartMixinClient
+from .api import InvalidServerUrlError, SmartMixinClient
 from .const import DOMAIN, SERVER_URL_ENV
+from .refusals import NEEDS_THE_USER, explain
 
 type SmartMixinConfigEntry = ConfigEntry[SmartMixinClient]
 
@@ -35,17 +41,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmartMixinConfigEntry) -
     except InvalidServerUrlError as error:
         raise ConfigEntryError(f"{SERVER_URL_ENV}: {error}") from None
     outcome = await client.async_get_state()
-    if outcome.kind is ActionKind.REAUTH:
-        raise ConfigEntryAuthFailed(translation_domain=DOMAIN, translation_key="unknown_key")
-    if outcome.code == "protocol_mismatch":
-        raise ConfigEntryError(translation_domain=DOMAIN, translation_key="other_software")
-    if outcome.code == "client_unsupported":
-        raise ConfigEntryError(translation_domain=DOMAIN, translation_key="update_required")
     if outcome.state is None:
-        raise ConfigEntryNotReady(
+        refusal = explain(outcome)
+        if refusal.text == "unknown_key":
+            error_type: type[HomeAssistantError] = ConfigEntryAuthFailed
+        elif refusal.text in NEEDS_THE_USER:
+            error_type = ConfigEntryError
+        else:
+            error_type = ConfigEntryNotReady
+        raise error_type(
             translation_domain=DOMAIN,
-            translation_key="cannot_connect",
-            translation_placeholders={"error": outcome.message or f"HTTP {outcome.status}"},
+            translation_key=refusal.text,
+            translation_placeholders=refusal.placeholders,
         )
     if outcome.state.station not in (None, entry.unique_id):
         raise ConfigEntryError(translation_domain=DOMAIN, translation_key="other_station")

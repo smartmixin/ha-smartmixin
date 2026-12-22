@@ -50,26 +50,27 @@ async def test_a_refused_key_asks_for_a_new_one(hass, aioclient_mock, entry):
     assert flow["context"]["source"] == SOURCE_REAUTH
 
 
+RETRY, ERROR = ConfigEntryState.SETUP_RETRY, ConfigEntryState.SETUP_ERROR
+
+
 @pytest.mark.parametrize(
-    ("status", "code", "state"),
+    ("status", "code", "state", "text", "placeholders"),
     [
-        (500, None, ConfigEntryState.SETUP_RETRY),
-        (429, "throttled", ConfigEntryState.SETUP_RETRY),
-        (503, "push_stations_disabled", ConfigEntryState.SETUP_RETRY),
+        (500, None, RETRY, "cannot_connect", {"error": "HTTP 500"}),
+        (429, "throttled", RETRY, "too_many_attempts", {"minutes": "1"}),
+        (503, "push_stations_disabled", RETRY, "service_paused", None),
         # Retrying cannot help: the user has something to do.
-        (403, "protocol_mismatch", ConfigEntryState.SETUP_ERROR),
-        (403, "client_unsupported", ConfigEntryState.SETUP_ERROR),
+        (403, "protocol_mismatch", ERROR, "other_software", None),
+        (403, "client_unsupported", ERROR, "update_required", None),
     ],
 )
-async def test_other_refusals(hass, aioclient_mock, entry, status, code, state):
-    aioclient_mock.get(
-        contract.STATE_URL,
-        status=status,
-        json={"detail": {"code": code, "message": "server words"}},
-    )
+async def test_other_refusals(hass, aioclient_mock, entry, status, code, state, text, placeholders):
+    detail = {"detail": {"code": code, "message": "server words"}} if code else None
+    aioclient_mock.get(contract.STATE_URL, status=status, json=detail)
     await setup(hass, entry)
     assert entry.state is state
-    assert entry.reason
+    assert entry.error_reason_translation_key == text
+    assert entry.error_reason_translation_placeholders == placeholders
     assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
 
 
@@ -80,6 +81,7 @@ async def test_a_key_moved_to_another_station_does_not_load(
     aioclient_mock.get(contract.STATE_URL, json=server_state | {"station": "psh_9z8y7x6w5v"})
     await setup(hass, entry)
     assert entry.state is ConfigEntryState.SETUP_ERROR
+    assert entry.error_reason_translation_key == "other_station"
 
 
 async def test_a_server_that_no_longer_names_the_station_is_fine(

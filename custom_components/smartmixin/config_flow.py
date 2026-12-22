@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping
 from typing import Any, Final, NamedTuple
 
@@ -12,21 +11,13 @@ from homeassistant.const import CONF_API_KEY
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
 
 from . import async_create_client
-from .api import ActionKind, Outcome
-from .const import DOMAIN
-from .keys import canonicalize_key
+from .api import InvalidServerUrlError
+from .const import DOMAIN, SERVER_URL_ENV
+from .keys import canonicalize_key, key_prefix
+from .refusals import REFUSALS, explain
 
 # Each has its text in translations/.
-ERRORS: Final = (
-    "invalid_key",
-    "unknown_key",
-    "other_station",
-    "other_software",
-    "update_required",
-    "too_many_attempts",
-    "service_paused",
-    "cannot_connect",
-)
+ERRORS: Final = ("invalid_key", "other_station", *REFUSALS)
 
 KEY_SCHEMA: Final = vol.Schema(
     {
@@ -46,21 +37,7 @@ class KeyCheck(NamedTuple):
     placeholders: dict[str, str] | None = None
 
 
-def _refused(outcome: Outcome) -> KeyCheck:
-    if outcome.kind is ActionKind.REAUTH:
-        return KeyCheck(errors={CONF_API_KEY: "unknown_key"})
-    if outcome.code == "protocol_mismatch":
-        return KeyCheck(errors={"base": "other_software"})
-    if outcome.code == "client_unsupported":
-        return KeyCheck(errors={"base": "update_required"})
-    if outcome.code == "push_stations_disabled":
-        return KeyCheck(errors={"base": "service_paused"})
-    if outcome.kind is ActionKind.PAUSE:
-        return KeyCheck(
-            errors={"base": "too_many_attempts"},
-            placeholders={"minutes": str(math.ceil(outcome.wait / 60))},
-        )
-    error = outcome.message or f"HTTP {outcome.status}"
+def _cannot_connect(error: str) -> KeyCheck:
     return KeyCheck(errors={"base": "cannot_connect"}, placeholders={"error": error})
 
 
@@ -70,27 +47,40 @@ class SmartMixinConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
     async def _async_check(self, typed: str, expected_station: str | None = None) -> KeyCheck:
-        key = canonicalize_key(typed)
+        # The app shows the key in groups of four.
+        key = canonicalize_key("".join(typed.split()))
         if key is None:
             return KeyCheck(errors={CONF_API_KEY: "invalid_key"})
-        client = await async_create_client(self.hass, key)
+        try:
+            client = await async_create_client(self.hass, key)
+        except InvalidServerUrlError as error:
+            return _cannot_connect(f"{SERVER_URL_ENV}: {error}")
         # Reading /state does not tie the key to Home Assistant; the first upload does.
         outcome = await client.async_get_state()
         if outcome.state is None:
-            return _refused(outcome)
+            text, placeholders = explain(outcome)
+            field = CONF_API_KEY if text == "unknown_key" else "base"
+            return KeyCheck(errors={field: text}, placeholders=placeholders)
         station = outcome.state.station
         if station is None:
-            return _refused(outcome)
+            return _cannot_connect("no station in the answer")
         if expected_station is not None and station != expected_station:
             return KeyCheck(errors={CONF_API_KEY: "other_station"})
         return KeyCheck(key, station)
 
-    def _show(self, step_id: str, check: KeyCheck) -> ConfigFlowResult:
+    def _show(
+        self, step_id: str, check: KeyCheck, entry: ConfigEntry | None = None
+    ) -> ConfigFlowResult:
+        placeholders = dict(check.placeholders or {})
+        if entry is not None:
+            # Which station, when there are several: the app shows the start of the key too.
+            placeholders["name"] = entry.title
+            placeholders["key_start"] = key_prefix(entry.data[CONF_API_KEY])
         return self.async_show_form(
             step_id=step_id,
             data_schema=KEY_SCHEMA,
             errors=check.errors,
-            description_placeholders=check.placeholders,
+            description_placeholders=placeholders or None,
         )
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -99,9 +89,13 @@ class SmartMixinConfigFlow(ConfigFlow, domain=DOMAIN):
             check = await self._async_check(user_input[CONF_API_KEY])
             if check.station is not None:
                 data = {CONF_API_KEY: check.key}
-                await self.async_set_unique_id(check.station)
-                # A station already there takes the new key.
-                self._abort_if_unique_id_configured(updates=data)
+                known = await self.async_set_unique_id(check.station)
+                if known is not None:
+                    # It takes the new key. Not _abort_if_unique_id_configured: that one does
+                    # not reload an entry in error, such as after a refused key.
+                    return self.async_update_reload_and_abort(
+                        known, data_updates=data, reason="already_configured"
+                    )
                 return self.async_create_entry(title="SmartMixin", data=data)
         return self._show("user", check)
 
@@ -115,7 +109,7 @@ class SmartMixinConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_update_reload_and_abort(
                     entry, data_updates={CONF_API_KEY: check.key}
                 )
-        return self._show(step_id, check)
+        return self._show(step_id, check, entry)
 
     async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
         return await self.async_step_reauth_confirm()

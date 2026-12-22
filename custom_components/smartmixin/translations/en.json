@@ -13,7 +13,7 @@
       },
       "reauth_confirm": {
         "title": "Enter the new upload key",
-        "description": "SmartMixin no longer accepts this station's upload key. If you replaced it, copy the new one from the station's settings in the SmartMixin app.",
+        "description": "SmartMixin no longer accepts the upload key of {name} (it starts with {key_start}). If you replaced it, copy the new one from the station's settings in the SmartMixin app.",
         "data": {
           "api_key": "Upload key"
         },
@@ -23,7 +23,7 @@
       },
       "reconfigure": {
         "title": "Replace the upload key",
-        "description": "Enter the new upload key of the same station. To use another station, add it instead.",
+        "description": "Enter the new upload key of {name} (the current one starts with {key_start}). To use another station, add it instead.",
         "data": {
           "api_key": "Upload key"
         },
@@ -43,9 +43,10 @@
       "cannot_connect": "Could not reach SmartMixin ({error}). Check the internet connection, then try again."
     },
     "abort": {
-      "already_configured": "This station is already set up. If you entered a new key, it is now used.",
+      "already_configured": "This station is already set up. If you entered a new key, it has been saved.",
       "reauth_successful": "The new upload key is in use.",
-      "reconfigure_successful": "The new upload key is in use."
+      "reconfigure_successful": "The new upload key is in use.",
+      "already_in_progress": "This station is already being set up."
     }
   },
   "exceptions": {
@@ -56,13 +57,19 @@
       "message": "The upload key belongs to another station. Enter this station's key with \"Reconfigure\"."
     },
     "other_software": {
-      "message": "Other software already uploads with this key. To use Home Assistant instead, choose \"Change software\" in the station's settings in the SmartMixin app."
+      "message": "Other software already uploads with this key. To use Home Assistant instead, choose \"Change software\" in the station's settings in the SmartMixin app, then reload this entry."
     },
     "update_required": {
       "message": "SmartMixin no longer supports this version of the integration. Update it in HACS, then restart Home Assistant."
     },
     "cannot_connect": {
       "message": "Could not reach SmartMixin ({error}). Check the internet connection, then try again."
+    },
+    "service_paused": {
+      "message": "SmartMixin has paused uploads for a moment. Try again later."
+    },
+    "too_many_attempts": {
+      "message": "Too many attempts. Try again in {minutes} min."
     }
   }
 }

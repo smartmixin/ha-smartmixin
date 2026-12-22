@@ -42,8 +42,19 @@ def test_every_error_of_the_forms_has_a_text():
     assert {k.removeprefix(prefix) for k in texts("en") if k.startswith(prefix)} == set(ERRORS)
 
 
+def test_every_end_of_the_forms_has_a_text():
+    prefix = "config.abort."
+    assert {k.removeprefix(prefix) for k in texts("en") if k.startswith(prefix)} == {
+        "already_configured",
+        "already_in_progress",
+        "reauth_successful",
+        "reconfigure_successful",
+    }
+
+
 def test_every_exception_has_a_text():
-    code = "".join(p.read_text("utf-8") for p in COMPONENT.glob("*.py"))
-    used = set(re.findall(r'translation_key="(\w+)"', code))
-    assert used
-    assert used == {k.split(".")[1] for k in texts("en") if k.startswith("exceptions.")}
+    from custom_components.smartmixin.refusals import NEEDS_THE_USER, REFUSALS
+
+    texts_there = {k.split(".")[1] for k in texts("en") if k.startswith("exceptions.")}
+    assert texts_there == {*REFUSALS, "other_station"}
+    assert set(REFUSALS) > NEEDS_THE_USER

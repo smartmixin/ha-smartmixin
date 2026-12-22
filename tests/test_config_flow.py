@@ -45,7 +45,7 @@ async def submit(hass, result, key):
 @pytest.fixture
 def entry(hass):
     entry = MockConfigEntry(
-        domain=DOMAIN, title="SmartMixin", unique_id=STATION, data={CONF_API_KEY: KEY}
+        domain=DOMAIN, title="Garden", unique_id=STATION, data={CONF_API_KEY: KEY}
     )
     entry.add_to_hass(hass)
     return entry
@@ -61,6 +61,16 @@ async def test_add_a_station(hass, aioclient_mock, server_state):
     assert result["result"].unique_id == STATION
     assert result["result"].state is config_entries.ConfigEntryState.LOADED
     assert set(sent_keys(aioclient_mock)) == {f"Bearer {KEY}"}
+
+
+@pytest.mark.parametrize("separator", [" ", "\u00a0", "  "])
+async def test_the_key_as_the_app_shows_it(hass, aioclient_mock, server_state, separator):
+    """The app displays it in groups of four."""
+    answer(aioclient_mock, body=server_state)
+    typed = separator.join(KEY[i : i + 4] for i in range(0, 24, 4))
+    result = await submit(hass, await start(hass), typed)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == {CONF_API_KEY: KEY}
 
 
 async def test_the_key_is_not_shown_while_typing(hass):
@@ -90,10 +100,10 @@ REFUSALS = [
     ),
     (429, "throttled", {"Retry-After": "61"}, {"base": "too_many_attempts"}, {"minutes": "2"}),
     (503, "push_stations_disabled", {"Retry-After": "3600"}, {"base": "service_paused"}, {}),
-    (400, "invalid_payload", {}, {"base": "cannot_connect"}, {}),
-    (403, None, {}, {"base": "cannot_connect"}, {}),
-    (413, None, {}, {"base": "cannot_connect"}, {}),
-    (500, None, {}, {"base": "cannot_connect"}, {}),
+    (400, "invalid_payload", {}, {"base": "cannot_connect"}, {"error": "server words"}),
+    (403, None, {}, {"base": "cannot_connect"}, {"error": "HTTP 403"}),
+    (413, None, {}, {"base": "cannot_connect"}, {"error": "HTTP 413"}),
+    (500, None, {}, {"base": "cannot_connect"}, {"error": "HTTP 500"}),
 ]
 
 
@@ -117,6 +127,15 @@ async def test_no_connection(hass, aioclient_mock):
     aioclient_mock.get(contract.STATE_URL, exc=TimeoutError())
     result = await submit(hass, await start(hass), KEY)
     assert result["errors"] == {"base": "cannot_connect"}
+    assert result["description_placeholders"] == {"error": "TimeoutError"}
+
+
+async def test_a_bad_development_server(hass, aioclient_mock, monkeypatch):
+    monkeypatch.setenv("SMARTMIXIN_SERVER_URL", "http://example.test/push")
+    result = await submit(hass, await start(hass), KEY)
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert "SMARTMIXIN_SERVER_URL" in result["description_placeholders"]["error"]
+    assert aioclient_mock.mock_calls == []
 
 
 async def test_a_state_without_its_station_is_not_accepted(hass, aioclient_mock, server_state):
@@ -141,6 +160,21 @@ async def test_adding_a_known_station_with_its_new_key(hass, aioclient_mock, ser
     assert entry.data == {CONF_API_KEY: OTHER_KEY}
 
 
+async def test_adding_a_station_whose_key_was_refused(hass, aioclient_mock, server_state, entry):
+    """Instead of answering the request for a new key, the user adds the station again."""
+    answer(aioclient_mock, 401, "unknown_key")
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is config_entries.ConfigEntryState.SETUP_ERROR
+    answer(aioclient_mock, body=server_state)
+    result = await submit(hass, await start(hass), OTHER_KEY)
+    assert (result["type"], result["reason"]) == (FlowResultType.ABORT, "already_configured")
+    assert entry.state is config_entries.ConfigEntryState.LOADED
+    # The request for a new key is gone. One request for the form, one to load.
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+    assert sent_keys(aioclient_mock) == [f"Bearer {OTHER_KEY}"] * 2
+
+
 async def test_two_stations(hass, aioclient_mock, server_state, entry):
     answer(aioclient_mock, body=server_state | {"station": "psh_9z8y7x6w5v"})
     result = await submit(hass, await start(hass), OTHER_KEY)
@@ -160,6 +194,10 @@ def change_key(request, hass, entry):
             result = await entry.start_reconfigure_flow(hass)
             step = "reconfigure"
         assert (result["type"], result["step_id"]) == (FlowResultType.FORM, step)
+        # Which station, when there are several: its name here, and the start of its key, which
+        # the app shows.
+        shown = result["description_placeholders"]
+        assert (shown["name"], shown["key_start"]) == ("Garden", KEY[:4])
         return result
 
     open_form.reason = f"{request.param}_successful"
@@ -185,6 +223,7 @@ async def test_the_key_of_another_station_is_refused(
     result = await submit(hass, await change_key(), OTHER_KEY)
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {CONF_API_KEY: "other_station"}
+    assert result["description_placeholders"]["name"] == "Garden"
     assert entry.data == {CONF_API_KEY: KEY}
     answer(aioclient_mock, body=server_state)
     result = await submit(hass, result, OTHER_KEY)
