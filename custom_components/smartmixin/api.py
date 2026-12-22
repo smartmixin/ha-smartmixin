@@ -35,6 +35,9 @@ BLOCKED_RETRY_S: Final = 3600
 RETRY_AFTER_MAX_S: Final = 6 * 3600
 THROTTLED_DEFAULT_S: Final = 60
 DISABLED_DEFAULT_S: Final = 3600
+# Times are epoch seconds; the server refuses this and above, which would be milliseconds.
+EPOCH_MAX: Final = 100_000_000_000
+BACKFILL_DAYS_MAX: Final = 36_500
 
 # The only 400 codes that mean "these records will never be accepted".
 REFUSED_CODES: Final = frozenset({"invalid_payload", "future_timestamp"})
@@ -121,7 +124,7 @@ class ServerState:
 
         def cursor(key: str) -> int | None:
             value = body.get(key, "missing")
-            if value is None or (_is_int(value) and value >= 0):
+            if value is None or (_is_int(value) and 0 <= value < EPOCH_MAX):
                 return value
             raise InvalidStateError(f"/state: unreadable {key}")
 
@@ -140,11 +143,15 @@ class ServerState:
             max_records=_clamped(
                 body.get("max_records_per_request"), contract.MAX_RECORDS, 1, contract.MAX_RECORDS
             ),
-            client_status=status if status in CLIENT_STATUSES else "unknown",
+            client_status=(
+                status if isinstance(status, str) and status in CLIENT_STATUSES else "unknown"
+            ),
             client_latest=clean_message(latest) if isinstance(latest, str) else None,
             client_message=clean_message(message) if isinstance(message, str) else None,
             min_post_interval_s=_clamped(body.get("min_post_interval_s"), 5, 2, 600),
-            backfill_max_days=days if _is_int(days) and days >= 1 else None,
+            backfill_max_days=(
+                min(days, BACKFILL_DAYS_MAX) if _is_int(days) and days >= 1 else None
+            ),
             post_interval_s=_clamped(body.get("post_interval_s"), 60, 60, 900),
             min_record_interval_s=_clamped(
                 body.get("min_record_interval_s"),
@@ -298,9 +305,7 @@ class SmartMixinClient:
         try:
             state = ServerState.from_body(outcome.body or {})
         except InvalidStateError as error:
-            return Outcome(
-                Action(ActionKind.BACKOFF), status=outcome.status, message=self._clean(error)
-            )
+            return Outcome(Action(ActionKind.BACKOFF), status=outcome.status, message=str(error))
         return Outcome(outcome.action, status=outcome.status, body=outcome.body, state=state)
 
     async def async_post(self, body: bytes) -> Outcome:
@@ -323,6 +328,8 @@ class SmartMixinClient:
         }
         if body is not None:
             headers["Content-Type"] = "application/json"
+        status: int | None = None
+        retry_after: str | None = None
         try:
             async with self._session.request(
                 method,
@@ -334,20 +341,35 @@ class SmartMixinClient:
                 allow_redirects=False,
                 timeout=aiohttp.ClientTimeout(total=TIMEOUT_S),
             ) as response:
+                status, retry_after = response.status, response.headers.get("Retry-After")
                 raw = await _read_limited(response)
-                reply = _parse_reply(response.status, response.headers.get("Retry-After"), raw)
-        except (aiohttp.ClientError, TimeoutError, OSError) as error:
+        except (aiohttp.ClientError, OSError) as error:  # OSError includes TimeoutError
             return Outcome(
-                Action(ActionKind.BACKOFF),
+                _classify_cut(status, retry_after),
+                status=status,
                 message=self._clean(f"{type(error).__name__}: {error}".rstrip(": ")),
             )
+        # Masked before anything is parsed, so that no part of an Outcome can hold the key.
+        raw = raw.replace(self._key.encode(), f"{key_prefix(self._key)}...".encode())
+        reply = _parse_reply(status, retry_after, raw)
+        action, message = classify(reply), reply.message
+        if 200 <= status < 300 and action.kind is ActionKind.BACKOFF:
+            message = f"HTTP {status} without a SmartMixin answer"
         return Outcome(
-            classify(reply),
-            status=reply.status,
+            action,
+            status=status,
             code=reply.code,
-            message=self._clean(reply.message) if reply.message else None,
+            message=clean_message(message) if message else None,
             body=reply.body,
         )
+
+
+def _classify_cut(status: int | None, retry_after: str | None) -> Action:
+    """The answer stopped after its headers, or never came. Without its code, only what the
+    status says by itself counts: too large, or wait."""
+    if status in (413, 429):
+        return classify(ServerReply(status, None, None, None, retry_after))
+    return Action(ActionKind.BACKOFF, parse_retry_after(retry_after, 0))
 
 
 async def _read_limited(response: aiohttp.ClientResponse) -> bytes:
@@ -356,6 +378,5 @@ async def _read_limited(response: aiohttp.ClientResponse) -> bytes:
     async for chunk in response.content.iter_any():
         raw += chunk
         if len(raw) > RESPONSE_READ_LIMIT:
-            response.close()
-            break
+            break  # the caller's ``async with`` drops the connection
     return bytes(raw[:RESPONSE_READ_LIMIT])

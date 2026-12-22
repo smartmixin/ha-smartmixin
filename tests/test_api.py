@@ -84,6 +84,13 @@ def test_action_of_each_published_code(code):
     assert (action.kind, action.wait) == EXPECTED[code]
 
 
+@pytest.mark.parametrize(
+    ("status", "code", "wait"), [(429, "throttled", 60), (503, "push_stations_disabled", 3600)]
+)
+def test_pause_without_a_retry_after(status, code, wait):
+    assert classify(reply(status, code)) == (ActionKind.PAUSE, wait)
+
+
 @pytest.mark.parametrize("body", [COUNTS, STATE])
 def test_a_smartmixin_200_is_accepted(body):
     assert classify(reply(200, body=body)).kind is ActionKind.OK
@@ -101,6 +108,12 @@ def test_a_200_that_is_not_smartmixins_is_not_accepted(status, body):
     [
         # The kill switch pauses whatever its status.
         (403, "push_stations_disabled", ActionKind.PAUSE),
+        # A code of ours on another status is not the published refusal: never drop records or
+        # ask for a new key on it.
+        (500, "invalid_payload", ActionKind.BACKOFF),
+        (403, "invalid_payload", ActionKind.BLOCK),
+        (403, "unknown_key", ActionKind.BLOCK),
+        (500, "unknown_key", ActionKind.BACKOFF),
         # Without SmartMixin's code, a 401 says nothing about the key.
         (401, None, ActionKind.BLOCK),
         (302, None, ActionKind.BLOCK),
@@ -150,6 +163,14 @@ NOW = datetime(2026, 12, 22, 12, 0, tzinfo=UTC)
 )
 def test_retry_after(value, expected):
     assert parse_retry_after(value, default=60, now=NOW.timestamp()) == expected
+
+
+def test_retry_after_longest_wait_and_real_clock():
+    assert RETRY_AFTER_MAX_S == 6 * 3600
+    soon = format_datetime(datetime.now(UTC) + timedelta(seconds=300), usegmt=True)
+    assert 290 <= parse_retry_after(soon, default=60) <= 300
+    # An HTTP date without a zone is read as UTC.
+    assert parse_retry_after("Tue, 22 Dec 2026 12:01:30 -0000", 60, now=NOW.timestamp()) == 90
 
 
 def test_state():
@@ -203,6 +224,13 @@ def test_state_of_a_fresh_station():
         ("backfill_max_days", "30", "backfill_max_days", None),
         ("client", None, "client_status", "unknown"),
         ("client", {"status": "retired"}, "client_status", "unknown"),
+        ("client", {"status": []}, "client_status", "unknown"),
+        ("client", {"status": {}}, "client_status", "unknown"),
+        ("client", {"latest": 1}, "client_latest", None),
+        ("client", {"message": ["x"]}, "client_message", None),
+        ("client", {"message": "x" * 5000}, "client_message", "x" * 200),
+        ("protocol", ["homeassistant"], "protocol", None),
+        ("backfill_max_days", 10**30, "backfill_max_days", 36500),
         ("client", {"status": "outdated", "message": "a\nb"}, "client_message", "a b"),
     ],
 )
@@ -217,7 +245,7 @@ def test_state_tuning_may_be_missing():
 
 
 @pytest.mark.parametrize("key", ["newest", "oldest", "server_time"])
-@pytest.mark.parametrize("value", ["MISSING", "1796112045", 1.5, True, -1])
+@pytest.mark.parametrize("value", ["MISSING", "1796112045", 1.5, True, -1, 1796112045000, 10**30])
 def test_an_unreadable_cursor_is_an_error(key, value):
     """Read as "nothing stored", it would start the whole history again."""
     body = (
@@ -263,7 +291,7 @@ def test_server_url(url, expected):
         "https://example.test/x?key=1",
         "https://example.test/x#y",
         "https://exam ple.test/x",
-        "https://example.test/x\r\nX-Evil: 1",
+        "https://example.test/x\r\nX-Evil:1",
     ],
 )
 def test_bad_server_url(url):
@@ -279,6 +307,13 @@ def test_user_agent():
     assert re.fullmatch(pattern, agent), agent
     assert agent.startswith("ha-smartmixin/0.1.0-beta.1 homeassistant/20")
     assert len(agent) <= 128
+
+
+def test_user_agent_is_one_header_whatever_the_version():
+    agent = user_agent("0.1.0\r\nX-Evil: 1" + "9" * 100)
+    assert agent.isprintable()
+    assert len(agent.split()[0]) == len("ha-smartmixin/") + 40
+    assert user_agent("").startswith("ha-smartmixin/unknown ")
 
 
 def test_the_golden_user_agent_is_ours():

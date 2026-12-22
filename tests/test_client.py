@@ -7,6 +7,7 @@ import asyncio
 import json
 import logging
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from aiohttp import web
@@ -82,6 +83,7 @@ async def test_get_state(client, server):
     assert outcome.kind is ActionKind.OK
     assert outcome.state is not None
     assert outcome.state.newest == STATE["newest"]
+    assert (outcome.status, outcome.body) == (200, STATE)
     (request,) = server.requests
     golden = SPEC["state"]
     assert (request["method"], request["path"]) == (golden["method"], golden["path"])
@@ -139,8 +141,9 @@ async def test_redirects_are_never_followed(client, server, status):
 
 async def test_captive_portal_page_is_retried(client, server):
     server.answer = lambda _: web.Response(text="<html>Sign in</html>", content_type="text/html")
-    assert (await client.async_post(b"{}")).kind is ActionKind.BACKOFF
-    assert (await client.async_get_state()).kind is ActionKind.BACKOFF
+    for outcome in (await client.async_post(b"{}"), await client.async_get_state()):
+        assert outcome.kind is ActionKind.BACKOFF
+        assert outcome.message == "HTTP 200 without a SmartMixin answer"
 
 
 async def test_unreadable_state_is_retried(client, server):
@@ -195,9 +198,44 @@ async def test_an_endless_body_is_cut(client, server):
     assert outcome.status == 200
 
 
-async def test_deeply_nested_json_is_not_a_crash(client, server):
+async def test_deeply_nested_json_is_not_a_crash(client, server, monkeypatch):
+    """json.loads raises RecursionError on Alpine, Home Assistant's own image; not on macOS."""
+
+    def too_deep(_):
+        raise RecursionError
+
+    monkeypatch.setattr("custom_components.smartmixin.api.json.loads", too_deep)
     server.answer = lambda _: web.Response(text="[" * 60000, content_type="application/json")
     assert (await client.async_post(b"{}")).kind is ActionKind.BACKOFF
+
+
+@pytest.mark.parametrize(
+    ("status", "retry_after", "kind", "wait"),
+    [
+        (413, None, ActionKind.SPLIT, 0),
+        (429, "600", ActionKind.PAUSE, 600),
+        (503, "3600", ActionKind.BACKOFF, 3600),
+        # Without its code, a refusal says too little to stop or to ask for a new key.
+        (401, None, ActionKind.BACKOFF, 0),
+        (403, None, ActionKind.BACKOFF, 0),
+        (200, None, ActionKind.BACKOFF, 0),
+    ],
+)
+async def test_an_answer_cut_in_its_body(client, server, status, retry_after, kind, wait):
+    async def answer(request):
+        headers = {"Content-Length": "500"}
+        if retry_after:
+            headers["Retry-After"] = retry_after
+        response = web.StreamResponse(status=status, headers=headers)
+        await response.prepare(request)
+        await response.write(b'{"stored": 4')
+        request.transport.close()
+        return response
+
+    server.answer = answer
+    outcome = await client.async_post(b"{}")
+    assert (outcome.kind, outcome.wait, outcome.status) == (kind, wait, status)
+    assert outcome.message
 
 
 async def test_connection_refused(hass, unused_tcp_port_factory, socket_enabled):
@@ -257,11 +295,31 @@ async def test_cancellation_goes_through(client, server):
 
 async def test_a_key_echoed_by_the_server_is_masked(client, server):
     server.answer = lambda _: web.json_response(
-        {"detail": {"code": "unknown_key", "message": f"no station for {KEY}"}}, status=401
+        {"detail": {"code": "unknown_key", "message": f"no station for {KEY}"}, "key": KEY},
+        status=401,
     )
     outcome = await client.async_get_state()
     assert outcome.kind is ActionKind.REAUTH
     assert outcome.message == "no station for abcd..."
+    assert KEY not in repr(outcome)
+
+    server.answer = lambda _: web.json_response(
+        STATE | {"client": {"status": "outdated", "message": KEY, "latest": KEY}}
+    )
+    outcome = await client.async_get_state()
+    assert outcome.kind is ActionKind.OK
+    assert KEY not in repr(outcome)
+
+
+async def test_a_network_error_message_is_short_and_masked(client, monkeypatch):
+    def fail(*args, **kwargs):
+        raise OSError(f"cannot send {KEY}\n" + "x" * 5000)
+
+    monkeypatch.setattr(client, "_session", SimpleNamespace(request=fail))
+    outcome = await client.async_get_state()
+    assert outcome.kind is ActionKind.BACKOFF
+    assert outcome.message.startswith("OSError: cannot send abcd... xxx")
+    assert len(outcome.message) == 200
 
 
 async def test_the_key_is_not_in_the_repr(client):
