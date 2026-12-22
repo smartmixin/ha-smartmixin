@@ -1,0 +1,14 @@
+# Changelog
+
+All notable changes to this integration are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/). Versions before 1.0.0 are betas.
+
+## [0.1.0-beta.1] - Unreleased
+
+First beta, in progress. Nothing is uploaded yet.
+
+### Added
+
+- Repository skeleton, CI (lint, tests on the oldest and newest supported Home Assistant,
+  hassfest, HACS validation) and a vendored copy of the SmartMixin server contract.

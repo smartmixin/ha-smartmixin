@@ -1,0 +1,348 @@
+{
+  "source": "hand-written",
+  "integration_version": null,
+  "contract": "ingest_contract.json protocols.homeassistant, v1 (BE-HA-1 MR-4, 2026-12-20)",
+  "cases": [
+    {
+      "name": "state",
+      "description": "GET /state, as the config flow validates the key (a fresh station)",
+      "method": "GET",
+      "path": "/api/push/v1/homeassistant/state",
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {key}",
+        "User-Agent": "ha-smartmixin/0.1.0 homeassistant/2026.12.2 python/3.13.9"
+      },
+      "repeat": 1,
+      "expect": {
+        "status": 200,
+        "newest": null,
+        "oldest": null,
+        "client_status": "ok"
+      }
+    },
+    {
+      "name": "live_15s",
+      "description": "A live 60 s batch: 4 records 15 s apart, span_s 15, increments 0.0",
+      "method": "POST",
+      "path": "/api/push/v1/homeassistant",
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {key}",
+        "Content-Length": "1266",
+        "Content-Type": "application/json",
+        "User-Agent": "ha-smartmixin/0.1.0 homeassistant/2026.12.2 python/3.13.9"
+      },
+      "repeat": 1,
+      "body_file": "live_15s.body.json",
+      "expect": {
+        "status": 200,
+        "stored": 4,
+        "duplicates": 0,
+        "throttled": 0,
+        "refused_future": 0,
+        "refused_invalid": 0,
+        "issues": [],
+        "newest": 1796112045,
+        "oldest": 1796112000,
+        "rain_mm": 0.0
+      }
+    },
+    {
+      "name": "hourly_backfill",
+      "description": "24 hourly records from HA statistics (hour end, span_s 3600, mean/max/change)",
+      "method": "POST",
+      "path": "/api/push/v1/homeassistant",
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {key}",
+        "Content-Length": "5182",
+        "Content-Type": "application/json",
+        "User-Agent": "ha-smartmixin/0.1.0 homeassistant/2026.12.2 python/3.13.9"
+      },
+      "repeat": 1,
+      "body_file": "hourly_backfill.body.json",
+      "expect": {
+        "status": 200,
+        "stored": 24,
+        "duplicates": 0,
+        "throttled": 0,
+        "refused_future": 0,
+        "refused_invalid": 0,
+        "issues": [],
+        "newest": 1795219200,
+        "oldest": 1795136400,
+        "rain_mm": 15.6
+      }
+    },
+    {
+      "name": "raw_backfill",
+      "description": "20 raw recorder states at irregular steps (15 s to 30 min), span_s = gap",
+      "method": "POST",
+      "path": "/api/push/v1/homeassistant",
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {key}",
+        "Content-Length": "6200",
+        "Content-Type": "application/json",
+        "User-Agent": "ha-smartmixin/0.1.0 homeassistant/2026.12.2 python/3.13.9"
+      },
+      "repeat": 1,
+      "body_file": "raw_backfill.body.json",
+      "expect": {
+        "status": 200,
+        "stored": 20,
+        "duplicates": 0,
+        "throttled": 0,
+        "refused_future": 0,
+        "refused_invalid": 0,
+        "issues": [],
+        "newest": 1795618725,
+        "oldest": 1795615260,
+        "rain_mm": 1.0
+      }
+    },
+    {
+      "name": "catch_up_500",
+      "description": "500 records 15 s apart (the request limit), span_s 15",
+      "method": "POST",
+      "path": "/api/push/v1/homeassistant",
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {key}",
+        "Content-Length": "154034",
+        "Content-Type": "application/json",
+        "User-Agent": "ha-smartmixin/0.1.0 homeassistant/2026.12.2 python/3.13.9"
+      },
+      "repeat": 1,
+      "body_file": "catch_up_500.body.json",
+      "expect": {
+        "status": 200,
+        "stored": 500,
+        "duplicates": 0,
+        "throttled": 0,
+        "refused_future": 0,
+        "refused_invalid": 0,
+        "issues": [],
+        "newest": 1795853085,
+        "oldest": 1795845600,
+        "rain_mm": 4.0
+      }
+    },
+    {
+      "name": "mixed_bad_values",
+      "description": "8 records: out of range, an HA 'unavailable' string, a day counter, an unknown field, span_s 0, a time in ms (record refused), a null (skipped silently)",
+      "method": "POST",
+      "path": "/api/push/v1/homeassistant",
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {key}",
+        "Content-Length": "2550",
+        "Content-Type": "application/json",
+        "User-Agent": "ha-smartmixin/0.1.0 homeassistant/2026.12.2 python/3.13.9"
+      },
+      "repeat": 1,
+      "body_file": "mixed_bad_values.body.json",
+      "expect": {
+        "status": 200,
+        "stored": 7,
+        "duplicates": 0,
+        "throttled": 0,
+        "refused_future": 0,
+        "refused_invalid": 1,
+        "issues": [
+          [
+            "battery_level",
+            "unknown_field",
+            1
+          ],
+          [
+            "humidity",
+            "out_of_range",
+            1
+          ],
+          [
+            "rain_day",
+            "not_accepted",
+            1
+          ],
+          [
+            "span_s",
+            "out_of_range",
+            1
+          ],
+          [
+            "temperature",
+            "invalid_number",
+            1
+          ],
+          [
+            "time",
+            "invalid_datetime",
+            1
+          ],
+          [
+            "wind_dir",
+            "out_of_range",
+            1
+          ]
+        ],
+        "newest": 1796212905,
+        "oldest": 1796212800
+      }
+    },
+    {
+      "name": "duplicate",
+      "description": "6 records 15 s apart, posted twice (the first reply was lost)",
+      "method": "POST",
+      "path": "/api/push/v1/homeassistant",
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {key}",
+        "Content-Length": "1882",
+        "Content-Type": "application/json",
+        "User-Agent": "ha-smartmixin/0.1.0 homeassistant/2026.12.2 python/3.13.9"
+      },
+      "repeat": 2,
+      "body_file": "duplicate.body.json",
+      "expect": {
+        "status": 200,
+        "stored": 6,
+        "duplicates": 0,
+        "throttled": 0,
+        "refused_future": 0,
+        "refused_invalid": 0,
+        "issues": [],
+        "newest": 1796320875,
+        "oldest": 1796320800,
+        "rain_mm": 0.2,
+        "retry": {
+          "stored": 0,
+          "duplicates": 6,
+          "throttled": 0,
+          "refused_future": 0,
+          "refused_invalid": 0,
+          "issues": []
+        }
+      }
+    },
+    {
+      "name": "hourly_first_rain",
+      "description": "3 hourly records into a fresh station, the first carrying 1.4 mm",
+      "method": "POST",
+      "path": "/api/push/v1/homeassistant",
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {key}",
+        "Content-Length": "508",
+        "Content-Type": "application/json",
+        "User-Agent": "ha-smartmixin/0.1.0 homeassistant/2026.12.2 python/3.13.9"
+      },
+      "repeat": 1,
+      "body_file": "hourly_first_rain.body.json",
+      "expect": {
+        "status": 200,
+        "stored": 3,
+        "duplicates": 0,
+        "throttled": 0,
+        "refused_future": 0,
+        "refused_invalid": 0,
+        "issues": [],
+        "newest": 1796526000,
+        "oldest": 1796518800,
+        "rain_mm": 2.0,
+        "rain_at": {
+          "1796518800": 1.4,
+          "1796522400": 0.6,
+          "1796526000": 0.0
+        }
+      }
+    },
+    {
+      "name": "history_below_oldest",
+      "description": "Live raw records, then hourly history below oldest (newest-first, one hour missing), then a raw state 10 s after the last hourly record",
+      "method": "POST",
+      "path": "/api/push/v1/homeassistant",
+      "headers": {
+        "Accept": "application/json",
+        "Authorization": "Bearer {key}",
+        "Content-Type": "application/json",
+        "User-Agent": "ha-smartmixin/0.1.0 homeassistant/2026.12.2 python/3.13.9"
+      },
+      "steps": [
+        {
+          "description": "4 live raw records from 12:00:30, rain 0.0",
+          "body_file": "history_live.body.json",
+          "headers": {
+            "Content-Length": "1266"
+          },
+          "expect": {
+            "status": 200,
+            "stored": 4,
+            "duplicates": 0,
+            "throttled": 0,
+            "refused_future": 0,
+            "refused_invalid": 0,
+            "issues": [],
+            "rows": 4,
+            "newest": 1796472075,
+            "oldest": 1796472030,
+            "rain_mm": 0.0
+          }
+        },
+        {
+          "description": "6 hourly records ending 12:00 back to 06:00 (08:00 missing), newest-first, span_s 3600, rain as the hourly change",
+          "body_file": "history_hourly.body.json",
+          "headers": {
+            "Content-Length": "1313"
+          },
+          "expect": {
+            "status": 200,
+            "stored": 6,
+            "duplicates": 0,
+            "throttled": 0,
+            "refused_future": 0,
+            "refused_invalid": 0,
+            "issues": [],
+            "rows": 10,
+            "newest": 1796472075,
+            "oldest": 1796450400,
+            "rain_mm": 65.0,
+            "rain_at": {
+              "1796472000": 0.6,
+              "1796468400": 60.0,
+              "1796464800": 2.2,
+              "1796461200": 0.0,
+              "1796454000": 1.4,
+              "1796450400": 0.8,
+              "1796457600": null
+            }
+          }
+        },
+        {
+          "description": "a raw state at 12:00:10 with 0.4 mm: 10 s after the last hourly record, so throttled late and its rain lost",
+          "body_file": "history_boundary.body.json",
+          "headers": {
+            "Content-Length": "342"
+          },
+          "expect": {
+            "status": 200,
+            "stored": 0,
+            "duplicates": 0,
+            "throttled": 1,
+            "refused_future": 0,
+            "refused_invalid": 0,
+            "issues": [],
+            "rows": 10,
+            "newest": 1796472075,
+            "oldest": 1796450400,
+            "rain_mm": 65.0,
+            "rain_at": {
+              "1796472010": null
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

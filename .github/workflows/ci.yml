@@ -1,0 +1,82 @@
+# CI for ha-smartmixin: lint, the tests on the oldest and the newest Home Assistant the test
+# plugin supports, hassfest and the HACS validation. The daily run catches a new Home Assistant
+# release breaking hassfest or HACS before users do.
+
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  schedule:
+    - cron: "17 4 * * *"
+  # The release workflow runs the whole CI on the tagged commit before publishing.
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a PR cancels its older run; master and tag runs always finish.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_INPUT: "1"
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install "ruff==0.16.10"
+      - run: ruff check .
+      - run: ruff format --check .
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        requirements: [requirements_test_min.txt, requirements_test.txt]
+    name: test (${{ matrix.requirements }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install -r ${{ matrix.requirements }}
+      # The plugin does not always install the versions Home Assistant pins. Two steps, so that
+      # a crash of the script fails the job, and an empty list (nothing to re-pin) does not.
+      - run: python tools/ha_constraints.py > ha-pins.txt
+      - run: if [ -s ha-pins.txt ]; then pip install $(cat ha-pins.txt); fi
+      - run: python -c "from homeassistant.const import __version__; print('homeassistant', __version__)"
+      - run: pytest -q
+
+  hassfest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: home-assistant/actions/hassfest@master
+
+  # HACS validates the GitHub repository itself (description, topics, issues, a public repo),
+  # not the checkout, at the ref of the event.
+  hacs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: hacs/action@main
+        with:
+          category: integration
+          comment: false
+          # The icons ship in custom_components/smartmixin/brand/ (Home Assistant 2026.3+),
+          # not in the home-assistant/brands repository.
+          ignore: brands

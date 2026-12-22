@@ -1,0 +1,2 @@
+# Oldest supported Home Assistant, as in hacs.json (pins homeassistant==2026.3.4).
+pytest-homeassistant-custom-component==0.13.320
