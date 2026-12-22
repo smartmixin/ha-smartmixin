@@ -1,0 +1,68 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connecter une station SmartMixin",
+        "description": "Home Assistant envoie ses mesures à une station de votre compte SmartMixin. Créez d’abord cette station dans l’app SmartMixin, puis copiez ici sa clé d’envoi.",
+        "data": {
+          "api_key": "Clé d’envoi"
+        },
+        "data_description": {
+          "api_key": "24 lettres et chiffres, affichés dans les réglages de la station dans l’app SmartMixin."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Saisir la nouvelle clé d’envoi",
+        "description": "SmartMixin n’accepte plus la clé d’envoi de cette station. Si vous l’avez remplacée, copiez la nouvelle depuis les réglages de la station dans l’app SmartMixin.",
+        "data": {
+          "api_key": "Clé d’envoi"
+        },
+        "data_description": {
+          "api_key": "24 lettres et chiffres, affichés dans les réglages de la station dans l’app SmartMixin."
+        }
+      },
+      "reconfigure": {
+        "title": "Remplacer la clé d’envoi",
+        "description": "Saisissez la nouvelle clé d’envoi de la même station. Pour utiliser une autre station, ajoutez-la plutôt.",
+        "data": {
+          "api_key": "Clé d’envoi"
+        },
+        "data_description": {
+          "api_key": "24 lettres et chiffres, affichés dans les réglages de la station dans l’app SmartMixin."
+        }
+      }
+    },
+    "error": {
+      "invalid_key": "Ce n’est pas une clé d’envoi : elle comporte 24 lettres et chiffres.",
+      "unknown_key": "SmartMixin ne connaît pas cette clé. Elle a peut-être été remplacée : copiez-la à nouveau depuis les réglages de la station dans l’app SmartMixin.",
+      "other_station": "C’est la clé d’une autre station. Saisissez la clé de cette station, ou ajoutez l’autre station séparément.",
+      "other_software": "Un autre logiciel envoie déjà avec cette clé. Pour utiliser Home Assistant à sa place, choisissez « Changer de logiciel » dans les réglages de la station dans l’app SmartMixin.",
+      "update_required": "SmartMixin ne prend plus en charge cette version de l’intégration. Mettez-la à jour dans HACS, puis redémarrez Home Assistant.",
+      "too_many_attempts": "Trop de tentatives. Réessayez dans {minutes} min.",
+      "service_paused": "SmartMixin a suspendu les envois pour le moment. Réessayez plus tard.",
+      "cannot_connect": "Impossible de joindre SmartMixin ({error}). Vérifiez la connexion Internet, puis réessayez."
+    },
+    "abort": {
+      "already_configured": "Cette station est déjà configurée. Si vous avez saisi une nouvelle clé, elle est maintenant utilisée.",
+      "reauth_successful": "La nouvelle clé d’envoi est utilisée.",
+      "reconfigure_successful": "La nouvelle clé d’envoi est utilisée."
+    }
+  },
+  "exceptions": {
+    "unknown_key": {
+      "message": "SmartMixin n’accepte plus la clé d’envoi de cette station."
+    },
+    "other_station": {
+      "message": "La clé d’envoi est celle d’une autre station. Saisissez la clé de cette station avec « Reconfigurer »."
+    },
+    "other_software": {
+      "message": "Un autre logiciel envoie déjà avec cette clé. Pour utiliser Home Assistant à sa place, choisissez « Changer de logiciel » dans les réglages de la station dans l’app SmartMixin."
+    },
+    "update_required": {
+      "message": "SmartMixin ne prend plus en charge cette version de l’intégration. Mettez-la à jour dans HACS, puis redémarrez Home Assistant."
+    },
+    "cannot_connect": {
+      "message": "Impossible de joindre SmartMixin ({error}). Vérifiez la connexion Internet, puis réessayez."
+    }
+  }
+}

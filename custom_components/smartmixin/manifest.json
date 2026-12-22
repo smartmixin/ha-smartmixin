@@ -3,7 +3,7 @@
   "name": "SmartMixin",
   "categories": ["weather_alerts"],
   "codeowners": ["@vtoupet"],
-  "config_flow": false,
+  "config_flow": true,
   "dependencies": ["recorder"],
   "documentation": "https://github.com/smartmixin/ha-smartmixin",
   "integration_type": "service",

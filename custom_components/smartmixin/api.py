@@ -45,6 +45,7 @@ LOOPBACK_HOSTS: Final = frozenset({"localhost", "127.0.0.1", "::1"})
 CLIENT_STATUSES: Final = frozenset({"ok", "outdated"})
 
 _CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+_STATION = re.compile(r"[0-9A-Za-z_-]{1,64}")
 _SECONDS = re.compile(r"[0-9]+")
 
 
@@ -116,6 +117,8 @@ class ServerState:
     backfill_max_days: int | None
     post_interval_s: int
     min_record_interval_s: int
+    # The station the key belongs to, the same whatever its key. None: the server did not say.
+    station: str | None = None
 
     @classmethod
     def from_body(cls, body: Mapping[str, Any]) -> Self:
@@ -135,6 +138,7 @@ class ServerState:
         client = client if isinstance(client, Mapping) else {}
         status, latest, message = (client.get(k) for k in ("status", "latest", "message"))
         protocol, days = body.get("protocol"), body.get("backfill_max_days")
+        station = body.get("station")
         return cls(
             newest=cursor("newest"),
             oldest=cursor("oldest"),
@@ -159,6 +163,7 @@ class ServerState:
                 contract.MIN_RECORD_INTERVAL_S,
                 900,
             ),
+            station=station if isinstance(station, str) and _STATION.fullmatch(station) else None,
         )
 
 
