@@ -1,0 +1,279 @@
+"""SmartMixinClient on the wire: real requests to a local server through the HTTP session
+Home Assistant gives to integrations."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from pathlib import Path
+
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+from custom_components.smartmixin import contract
+from custom_components.smartmixin.api import (
+    RESPONSE_READ_LIMIT,
+    ActionKind,
+    SmartMixinClient,
+    user_agent,
+)
+
+from .test_api import COUNTS, STATE
+
+KEY = "abcd1234efgh5678jkmn90pq"
+VERSION = "0.1.0"
+SPEC_DIR = Path(__file__).parent / "fixtures" / "backend" / "homeassistant-spec"
+SPEC = {c["name"]: c for c in json.loads((SPEC_DIR / "manifest.json").read_text("utf-8"))["cases"]}
+
+
+class FakeServer:
+    """Records every request and answers with ``answer``."""
+
+    def __init__(self) -> None:
+        self.requests: list[dict] = []
+        self.answer = lambda request: web.json_response(
+            STATE if request.method == "GET" else COUNTS
+        )
+
+    async def handle(self, request: web.Request) -> web.StreamResponse:
+        self.requests.append(
+            {
+                "method": request.method,
+                "path": request.path_qs,
+                "headers": request.headers.copy(),
+                "body": await request.read(),
+            }
+        )
+        result = self.answer(request)
+        return await result if asyncio.iscoroutine(result) else result
+
+
+@pytest.fixture
+async def server(socket_enabled):
+    fake = FakeServer()
+    app = web.Application(client_max_size=4 * 1024 * 1024)
+    app.router.add_route("*", "/{path:.*}", fake.handle)
+    test_server = TestServer(app, host="127.0.0.1")
+    await test_server.start_server()
+    fake.base = str(test_server.make_url("")).rstrip("/")
+    yield fake
+    await test_server.close()
+
+
+@pytest.fixture
+async def client(hass, server):
+    return SmartMixinClient(
+        async_get_clientsession(hass), KEY, VERSION, server_url=server.base + contract.PATH
+    )
+
+
+@pytest.fixture(autouse=True)
+def no_key_in_logs(caplog):
+    caplog.set_level(logging.DEBUG)
+    yield
+    assert KEY not in caplog.text
+
+
+async def test_get_state(client, server):
+    outcome = await client.async_get_state()
+    assert outcome.kind is ActionKind.OK
+    assert outcome.state is not None
+    assert outcome.state.newest == STATE["newest"]
+    (request,) = server.requests
+    golden = SPEC["state"]
+    assert (request["method"], request["path"]) == (golden["method"], golden["path"])
+    assert request["headers"].getall("Authorization") == [f"Bearer {KEY}"]
+    # Home Assistant's shared session sends its own User-Agent unless it is overridden.
+    assert request["headers"].getall("User-Agent") == [user_agent(VERSION)]
+    assert request["headers"]["Accept"] == golden["headers"]["Accept"]
+
+
+@pytest.mark.parametrize("name", ["live_15s", "catch_up_500"])
+async def test_post_sends_the_golden_request(client, server, name):
+    golden = SPEC[name]
+    body = (SPEC_DIR / golden["body_file"]).read_bytes()
+    outcome = await client.async_post(body)
+    assert outcome.kind is ActionKind.OK
+    assert outcome.body == COUNTS
+    (request,) = server.requests
+    assert (request["method"], request["path"]) == (golden["method"], golden["path"])
+    assert request["body"] == body
+    # The server refuses a chunked body.
+    assert request["headers"]["Content-Length"] == str(len(body))
+    assert "Transfer-Encoding" not in request["headers"]
+    assert request["headers"]["Content-Type"] == "application/json"
+
+
+async def test_refusal_carries_the_code_and_the_message(client, server):
+    server.answer = lambda _: web.json_response(
+        {"detail": {"code": "protocol_mismatch", "message": "locked to\n weewx\x00"}}, status=403
+    )
+    outcome = await client.async_get_state()
+    assert outcome.kind is ActionKind.BLOCK
+    assert (outcome.status, outcome.code) == (403, "protocol_mismatch")
+    assert outcome.message == "locked to weewx"
+    assert outcome.state is None
+
+
+async def test_retry_after_header(client, server):
+    server.answer = lambda _: web.json_response(
+        {"detail": {"code": "too_many_failures", "message": "wait"}},
+        status=429,
+        headers={"Retry-After": "600"},
+    )
+    outcome = await client.async_post(b"{}")
+    assert (outcome.kind, outcome.wait) == (ActionKind.PAUSE, 600)
+
+
+@pytest.mark.parametrize("status", [301, 302, 307, 308])
+async def test_redirects_are_never_followed(client, server, status):
+    """Following one would hand the key to another host."""
+    server.answer = lambda _: web.Response(status=status, headers={"Location": server.base + "/x"})
+    outcome = await client.async_post(b"{}")
+    assert outcome.kind is ActionKind.BLOCK
+    assert len(server.requests) == 1
+
+
+async def test_captive_portal_page_is_retried(client, server):
+    server.answer = lambda _: web.Response(text="<html>Sign in</html>", content_type="text/html")
+    assert (await client.async_post(b"{}")).kind is ActionKind.BACKOFF
+    assert (await client.async_get_state()).kind is ActionKind.BACKOFF
+
+
+async def test_unreadable_state_is_retried(client, server):
+    server.answer = lambda _: web.json_response(STATE | {"newest": "yesterday"})
+    outcome = await client.async_get_state()
+    assert outcome.kind is ActionKind.BACKOFF
+    assert outcome.state is None
+    assert "newest" in outcome.message
+
+
+async def test_an_upload_answer_is_not_a_state(client, server):
+    server.answer = lambda _: web.json_response(COUNTS)
+    assert (await client.async_get_state()).kind is ActionKind.BACKOFF
+
+
+async def test_a_state_is_not_an_upload_answer(client, server):
+    server.answer = lambda _: web.json_response(STATE)
+    assert (await client.async_post(b"{}")).kind is ActionKind.BACKOFF
+
+
+async def test_a_body_sent_in_pieces_is_read_whole(client, server):
+    async def answer(request):
+        response = web.StreamResponse()
+        await response.prepare(request)
+        data = json.dumps(STATE).encode()
+        for start in range(0, len(data), 40):
+            await response.write(data[start : start + 40])
+            await asyncio.sleep(0)
+        await response.write_eof()
+        return response
+
+    server.answer = answer
+    assert (await client.async_get_state()).kind is ActionKind.OK
+
+
+async def test_an_endless_body_is_cut(client, server):
+    """The server sends just over the limit, then never finishes."""
+    release = asyncio.Event()
+
+    async def answer(request):
+        response = web.StreamResponse()
+        await response.prepare(request)
+        await response.write(b"x" * (RESPONSE_READ_LIMIT + 1))
+        await release.wait()
+        return response
+
+    server.answer = answer
+    async with asyncio.timeout(5):
+        outcome = await client.async_post(b"{}")
+    release.set()
+    assert outcome.kind is ActionKind.BACKOFF
+    assert outcome.status == 200
+
+
+async def test_deeply_nested_json_is_not_a_crash(client, server):
+    server.answer = lambda _: web.Response(text="[" * 60000, content_type="application/json")
+    assert (await client.async_post(b"{}")).kind is ActionKind.BACKOFF
+
+
+async def test_connection_refused(hass, unused_tcp_port_factory, socket_enabled):
+    client = SmartMixinClient(
+        async_get_clientsession(hass),
+        KEY,
+        VERSION,
+        server_url=f"http://127.0.0.1:{unused_tcp_port_factory()}/x",
+    )
+    outcome = await client.async_get_state()
+    assert (outcome.kind, outcome.status, outcome.state) == (ActionKind.BACKOFF, None, None)
+    assert outcome.message
+    assert KEY not in outcome.message
+
+
+async def test_connection_cut_before_the_answer(client, server):
+    def answer(request):
+        request.transport.abort()
+        return web.Response()
+
+    server.answer = answer
+    assert (await client.async_post(b"{}")).kind is ActionKind.BACKOFF
+
+
+async def test_timeout(client, server, monkeypatch):
+    monkeypatch.setattr("custom_components.smartmixin.api.TIMEOUT_S", 0.05)
+    release = asyncio.Event()
+
+    async def answer(_):
+        await release.wait()
+        return web.json_response(STATE)
+
+    server.answer = answer
+    outcome = await client.async_get_state()
+    release.set()
+    assert outcome.kind is ActionKind.BACKOFF
+    assert outcome.message
+
+
+async def test_cancellation_goes_through(client, server):
+    """Home Assistant stops the uploads by cancelling them."""
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def answer(_):
+        started.set()
+        await release.wait()
+        return web.json_response(STATE)
+
+    server.answer = answer
+    task = asyncio.create_task(client.async_get_state())
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    release.set()
+
+
+async def test_a_key_echoed_by_the_server_is_masked(client, server):
+    server.answer = lambda _: web.json_response(
+        {"detail": {"code": "unknown_key", "message": f"no station for {KEY}"}}, status=401
+    )
+    outcome = await client.async_get_state()
+    assert outcome.kind is ActionKind.REAUTH
+    assert outcome.message == "no station for abcd..."
+
+
+async def test_the_key_is_not_in_the_repr(client):
+    assert KEY not in repr(client)
+    assert "abcd" in repr(client)
+
+
+async def test_a_bad_key_is_refused(hass):
+    with pytest.raises(ValueError, match="key"):
+        SmartMixinClient(async_get_clientsession(hass), "nope", VERSION)
+
+
+async def test_the_default_server_is_the_contracts(hass):
+    client = SmartMixinClient(async_get_clientsession(hass), KEY, VERSION)
+    assert (client.post_url, client.state_url) == (contract.URL, contract.STATE_URL)
