@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import struct
 from pathlib import Path
 
 from custom_components.smartmixin import const
@@ -70,3 +71,21 @@ def test_required_manifest_keys():
 
 def test_minimum_home_assistant():
     assert HACS["homeassistant"] == const.MIN_HA_VERSION == "2026.3.0"
+
+
+def test_store_metadata():
+    assert MANIFEST["codeowners"] == ["@vtoupet"]
+    assert MANIFEST["categories"] == ["weather_alerts"]
+
+
+def _png_size(path: Path) -> tuple[int, int]:
+    data = path.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n", path
+    return struct.unpack(">II", data[16:24])
+
+
+def test_brand_icons():
+    """Home Assistant 2026.3+ and HACS read the icons from the integration."""
+    brand = ROOT / "custom_components/smartmixin/brand"
+    assert _png_size(brand / "icon.png") == (256, 256)
+    assert _png_size(brand / "icon@2x.png") == (512, 512)

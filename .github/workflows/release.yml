@@ -1,0 +1,52 @@
+# Release on a tag of a master commit, vX.Y.Z or vX.Y.Z-beta.N: run the whole CI on it, check
+# the tag against manifest.json and the dated CHANGELOG section, publish a GitHub Release.
+#
+# There is no file to attach: HACS installs custom_components/smartmixin from the tag. A beta is
+# published as a GitHub pre-release.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-beta.[0-9]+"
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Check the tag, manifest.json and the CHANGELOG agree
+        run: python tools/release_notes.py "${GITHUB_REF_NAME}" > "${RUNNER_TEMP}/notes.md"
+      - name: Refuse a tag that is not on master
+        run: |
+          status=$(gh api "repos/${GITHUB_REPOSITORY}/compare/master...${GITHUB_SHA}" --jq .status)
+          case "$status" in
+            behind|identical) ;;
+            *) echo "${GITHUB_REF_NAME} (${GITHUB_SHA}) is not on master: ${status}"; exit 1;;
+          esac
+      - name: Create the GitHub Release
+        run: |
+          case "${GITHUB_REF_NAME}" in
+            *-beta.*) kind=--prerelease;;
+            *) kind=--latest;;
+          esac
+          gh release create "${GITHUB_REF_NAME}" --verify-tag "$kind" \
+            --title "SmartMixin for Home Assistant ${GITHUB_REF_NAME#v}" \
+            --notes-file "${RUNNER_TEMP}/notes.md"

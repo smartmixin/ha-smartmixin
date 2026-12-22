@@ -34,3 +34,12 @@ SmartMixin backend checkout:
 ```
 
 `tests/test_contract.py` fails until the copy, the generated module and the code agree.
+
+### Release
+
+1. In a pull request, set `version` in `custom_components/smartmixin/manifest.json` and date its
+   section in `CHANGELOG.md` (`## [0.1.0-beta.1] - 2027-01-10`).
+2. After the merge, tag that commit of `master` `v` + the version, and push the tag.
+
+The release workflow runs the CI again, checks that the tag, the manifest and the changelog
+agree, and publishes the GitHub Release. A `-beta.N` version is published as a pre-release.

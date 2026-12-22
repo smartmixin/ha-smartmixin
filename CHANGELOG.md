@@ -12,3 +12,4 @@ First beta, in progress. Nothing is uploaded yet.
 
 - Repository skeleton, CI (lint, tests on the oldest and newest supported Home Assistant,
   hassfest, HACS validation) and a vendored copy of the SmartMixin server contract.
+- Release on a tag; SmartMixin icons.

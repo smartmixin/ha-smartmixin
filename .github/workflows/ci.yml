@@ -31,8 +31,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
       - run: pip install "ruff==0.16.10"
@@ -48,8 +48,8 @@ jobs:
         requirements: [requirements_test_min.txt, requirements_test.txt]
     name: test (${{ matrix.requirements }})
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
       - run: pip install -r ${{ matrix.requirements }}
@@ -64,7 +64,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: home-assistant/actions/hassfest@master
 
   # HACS validates the GitHub repository itself (description, topics, issues, a public repo),
@@ -77,6 +77,3 @@ jobs:
         with:
           category: integration
           comment: false
-          # The icons ship in custom_components/smartmixin/brand/ (Home Assistant 2026.3+),
-          # not in the home-assistant/brands repository.
-          ignore: brands
