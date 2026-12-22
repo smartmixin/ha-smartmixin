@@ -254,6 +254,8 @@ def test_limits(block):
     assert block["content_length_required"] is True
     # Our own budget leaves room for the envelope and a larger-than-planned record.
     assert const.BODY_BUDGET_BYTES < contract.MAX_BODY_BYTES
+    # aiohttp warns about bytes bodies over 1 MiB.
+    assert const.BODY_BUDGET_BYTES < 1024 * 1024
     assert contract.MIN_RECORD_INTERVAL_S == block["min_record_interval_s"]
 
 
