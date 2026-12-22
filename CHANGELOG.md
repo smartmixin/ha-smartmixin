@@ -13,3 +13,4 @@ First beta.
 - Repository skeleton, CI (lint, tests on the oldest and newest supported Home Assistant,
   hassfest, HACS validation) and a vendored copy of the SmartMixin server contract.
 - Release on a tag; SmartMixin icons.
+- Set up a station with its upload key, and replace that key. English and French.

@@ -22,6 +22,9 @@ python3.14 -m venv .venv
 
 `requirements_test_min.txt` runs the same tests on the oldest supported Home Assistant.
 
+To point a development Home Assistant at another ingest server, start it with
+`SMARTMIXIN_SERVER_URL` set to the upload URL (https, or http on `localhost`).
+
 ### The server contract
 
 `tests/fixtures/backend/` is a copy of the SmartMixin server's Home Assistant contract,
