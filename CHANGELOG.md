@@ -6,9 +6,10 @@ All notable changes to this integration are documented here. The format follows
 
 ## [0.1.0-beta.1] - Unreleased
 
-First beta, in progress. Nothing is uploaded yet.
+First beta.
 
 ### Added
 
 - Repository skeleton, CI (lint, tests on the oldest and newest supported Home Assistant,
   hassfest, HACS validation) and a vendored copy of the SmartMixin server contract.
+- Release on a tag; SmartMixin icons.

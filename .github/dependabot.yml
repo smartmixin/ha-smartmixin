@@ -1,0 +1,8 @@
+# Actions only. The test requirements are bumped by hand: requirements_test_min.txt must stay on
+# the oldest supported Home Assistant, and Dependabot would raise it with the other one.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

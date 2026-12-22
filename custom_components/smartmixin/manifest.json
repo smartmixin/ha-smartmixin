@@ -1,7 +1,8 @@
 {
   "domain": "smartmixin",
   "name": "SmartMixin",
-  "codeowners": [],
+  "categories": ["weather_alerts"],
+  "codeowners": ["@vtoupet"],
   "config_flow": false,
   "dependencies": ["recorder"],
   "documentation": "https://github.com/smartmixin/ha-smartmixin",
