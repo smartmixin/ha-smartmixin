@@ -48,6 +48,7 @@ STATE = {
     "backfill_max_days": None,
     "post_interval_s": 60,
     "min_record_interval_s": 15,
+    "station": "psh_0a1b2c3d4e",
 }
 
 
@@ -188,6 +189,7 @@ def test_state():
         backfill_max_days=None,
         post_interval_s=60,
         min_record_interval_s=15,
+        station="psh_0a1b2c3d4e",
     )
 
 
@@ -231,6 +233,11 @@ def test_state_of_a_fresh_station():
         ("client", {"message": "x" * 5000}, "client_message", "x" * 200),
         ("protocol", ["homeassistant"], "protocol", None),
         ("backfill_max_days", 10**30, "backfill_max_days", 36500),
+        ("station", None, "station", None),
+        ("station", "", "station", None),
+        ("station", 5, "station", None),
+        ("station", "psh\nx", "station", None),
+        ("station", "x" * 65, "station", None),
         ("client", {"status": "outdated", "message": "a\nb"}, "client_message", "a b"),
     ],
 )

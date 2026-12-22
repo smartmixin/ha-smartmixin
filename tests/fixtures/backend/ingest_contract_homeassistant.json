@@ -852,7 +852,8 @@
     "min_post_interval_s",
     "backfill_max_days",
     "post_interval_s",
-    "min_record_interval_s"
+    "min_record_interval_s",
+    "station"
   ],
   "state_method": "GET",
   "state_url": "https://ingest.smartmixin.io/api/push/v1/homeassistant/state",
