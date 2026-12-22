@@ -26,14 +26,15 @@ def encode_batches(
     """Each body to send, with the records it holds, in order."""
     parts: list[bytes] = []
     batch: list[Record] = []
-    size = len(_HEAD) + len(_TAIL)
+    size = 0
     for record in records:
         part = json.dumps(record.to_json(), separators=(",", ":"), allow_nan=False).encode()
-        if batch and (len(batch) >= max_records or size + len(part) + 1 > max_bytes):
+        full = len(_HEAD) + size + len(part) + len(_TAIL) > max_bytes
+        if batch and (full or len(batch) >= max_records):
             yield _body(parts), batch
-            parts, batch, size = [], [], len(_HEAD) + len(_TAIL)
+            parts, batch, size = [], [], 0
         parts.append(part)
         batch.append(record)
-        size += len(part) + 1
+        size += len(part) + 1  # its comma
     if batch:
         yield _body(parts), batch

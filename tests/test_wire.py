@@ -53,6 +53,16 @@ def test_batches_by_size():
         )
 
 
+def test_the_default_limit_is_the_servers():
+    assert [len(sent) for _, sent in encode_batches(records(501))] == [500, 1]
+
+
+def test_a_batch_is_filled_to_the_last_byte():
+    ((body, _),) = encode_batches(records(3))
+    assert len(list(encode_batches(records(3), max_bytes=len(body)))) == 1
+    assert len(list(encode_batches(records(3), max_bytes=len(body) - 1))) == 2
+
+
 def test_what_is_not_json_is_an_error():
     with pytest.raises(ValueError, match="JSON"):
         list(encode_batches(records(1, {"temperature": float("nan")})))

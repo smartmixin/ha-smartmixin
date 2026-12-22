@@ -2,9 +2,8 @@
 
 A record is everything the station shows at one time. One is built when something changed or
 was reported again: at once for a burst (a gateway updates all its entities together), and at
-least ``floor_s`` after the previous one. Counters are read at each record, not at each change:
-the recorder only keeps changes, and a rain counter that did not move for three days was not
-away for three days.
+least ``floor_s`` after the previous one. It holds every state seen up to its time, and nothing
+later: so it is possible to resume after any record, from the states as they were at its time.
 
 Pure: no clock, no Home Assistant object. The caller feeds observations in time order and
 builds when ``due``.
@@ -12,6 +11,7 @@ builds when ``due``.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any, Final, NamedTuple
@@ -30,7 +30,8 @@ _KEEP_THE_HIGHEST: Final = frozenset({"wind_gust"})
 @dataclass(frozen=True)
 class Source:
     """The entity (by its registry id) that feeds a field. ``daily``: a counter that starts
-    again every day, as opposed to later or never."""
+    again at local midnight. Not one that does so at another time of the day, whose total would
+    be booked again after a night without Home Assistant."""
 
     entity: str
     field: str
@@ -72,7 +73,9 @@ class RecordBuilder:
         max_age_s: int | None = None,
     ) -> None:
         """``previous_time``: the station's last record, already sent. ``max_age_s``: leave out
-        values not reported for longer; not for the recorder, which does not keep reports."""
+        values not reported for longer, counters aside: many gauges only report when it rains.
+        None for the recorder, which does not keep reports. ``floor_s`` and ``max_age_s`` can be
+        changed at any time."""
         self._sources: dict[str, list[Source]] = {}
         self._counters: dict[str, Counter] = {}
         fields: set[str] = set()
@@ -86,52 +89,61 @@ class RecordBuilder:
                 self._counters[source.field] = Counter(
                     STRIKES if spec.integer else RAIN, daily=source.daily, zone=zone
                 )
+        self.floor_s = floor_s
+        self.max_age_s = max_age_s
         self._previous_time = previous_time
-        self._floor_s = floor_s
-        self._max_age_s = max_age_s
         self._values: dict[str, _Value] = {}
         self._highest: dict[str, float | int] = {}
+        # The counters read since the last record.
+        self._read: set[str] = set()
         self._first_change: float | None = None
         self._last_change = 0.0
-        # By entity: the unit that does not fit its field, for the user to correct.
+        # By field: a unit that does not fit it, for the user to correct.
         self.wrong_units: dict[str, str | None] = {}
 
     @property
-    def due(self) -> float | None:
+    def due(self) -> int | None:
         """When to build the next record; None while nothing changed."""
         if self._first_change is None:
             return None
-        due = self._first_change + BURST_S
+        due = math.ceil(self._first_change + BURST_S)
         if self._previous_time is not None:
-            due = max(due, self._previous_time + self._floor_s)
+            due = max(due, self._previous_time + self.floor_s)
         return due
 
     def _take(self, seen: Observation) -> bool:
         """Whether the observation brought a usable value."""
         usable = False
         for source in self._sources.get(seen.entity, ()):
+            field = source.field
             try:
-                value = convert(source.field, seen.state, seen.unit)
+                value = convert(field, seen.state, seen.unit)
             except UnusableStateError as error:
-                self._values.pop(source.field, None)
+                self._values.pop(field, None)
                 if error.wrong_unit:
-                    self.wrong_units[seen.entity] = seen.unit
+                    self.wrong_units[field] = seen.unit
                 continue
-            self.wrong_units.pop(seen.entity, None)
-            self._values[source.field] = _Value(value, seen.at)
-            if source.field in _KEEP_THE_HIGHEST:
-                self._highest[source.field] = max(value, self._highest.get(source.field, value))
+            self.wrong_units.pop(field, None)
+            self._values[field] = _Value(value, seen.at)
+            if field in _KEEP_THE_HIGHEST:
+                self._highest[field] = max(value, self._highest.get(field, value))
+            if field in self._counters:
+                self._read.add(field)
             usable = True
         return usable
 
     def seed(self, seen: Observation) -> None:
-        """A value as it was at ``previous_time``: where counters start from."""
+        """A state as it was at ``previous_time``, however old: where counters start from."""
         if not self._take(seen):
             return
         self._highest.clear()
+        self._read.clear()
         for source in self._sources[seen.entity]:
-            if source.field in self._counters:
-                self._counters[source.field].advance(self._values[source.field].value, int(seen.at))
+            counter = self._counters.get(source.field)
+            if counter is not None and source.field in self._values:
+                counter.advance(self._values[source.field].value, int(seen.at))
+                if self._previous_time is not None:
+                    counter.hold(self._previous_time)
 
     def observe(self, seen: Observation) -> None:
         if self._take(seen):
@@ -145,32 +157,47 @@ class RecordBuilder:
         if due is None or now < due:
             return None
         previous = self._previous_time
-        time = int(self._last_change)
+        time = math.ceil(self._last_change)
         if previous is None:
-            span = self._floor_s
+            span = self.floor_s
         else:
-            time = max(time, previous + self._floor_s)
+            time = max(time, previous + self.floor_s)
             span = min(time - previous, contract.SPAN_S_MAX)
         fields: dict[str, float | int] = {}
         for field in contract.FIELDS:
-            current = self._values.get(field)
-            if current is None or (
-                self._max_age_s is not None and time - current.seen > self._max_age_s
-            ):
-                continue
-            value: float | int | None = self._highest.get(field, current.value)
-            if field in self._counters:
-                value = self._counters[field].advance(current.value, time)
-                if value is not None and contract.FIELDS[field].integer:
-                    value = int(value)
+            take = self._amount if field in self._counters else self._reading
+            value = take(field, time)
             if value is not None:
                 fields[field] = value
         self._first_change = None
         self._highest.clear()
-        if not fields:
+        self._read.clear()
+        if fields or previous is None:
+            # Even without a field: the first reading of a counter, where its next amount starts.
+            self._previous_time = time
+        return Record(time, span, fields) if fields else None
+
+    def _reading(self, field: str, time: int) -> float | int | None:
+        if field in self._highest:
+            return self._highest[field]
+        current = self._values.get(field)
+        if current is None:
             return None
-        self._previous_time = time
-        return Record(time, span, fields)
+        if self.max_age_s is not None and time - current.seen > self.max_age_s:
+            return None
+        return current.value
+
+    def _amount(self, field: str, time: int) -> float | int | None:
+        current = self._values.get(field)
+        if current is None:
+            return None  # away: neither rain nor no rain
+        counter = self._counters[field]
+        # Judged when it is read, not when another sensor makes a record: an old reading would
+        # confirm a reset, or start a new day, all by itself.
+        amount = counter.advance(current.value, time) if field in self._read else counter.hold(time)
+        if amount is not None and contract.FIELDS[field].integer:
+            return int(amount)
+        return amount
 
 
 def replay(
@@ -178,14 +205,13 @@ def replay(
 ) -> Iterator[Record]:
     """The records of past observations, in time order. What is not due by ``until`` stays in
     the builder, for the live observations that follow."""
-
-    def build(now: float) -> Iterator[Record]:
-        if (due := builder.due) is not None and due <= now:
-            record = builder.build(due)
+    for seen in observations:
+        # Strictly before: a state seen just when a record is due belongs to it.
+        if builder.due is not None and builder.due < seen.at:
+            record = builder.build(seen.at)
             if record is not None:
                 yield record
-
-    for seen in observations:
-        yield from build(seen.at)
         builder.observe(seen)
-    yield from build(until)
+    record = builder.build(until)
+    if record is not None:
+        yield record

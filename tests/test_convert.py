@@ -43,6 +43,7 @@ from custom_components.smartmixin.convert import UnusableStateError, accepts_uni
         ("illuminance", "1234.6", "lx", 1235),
         ("uv", "3.1", "UV index", 3.1),
         ("uv", "3.1", None, 3.1),
+        ("uv", "3.1", "Index", 3.1),  # Ambient Weather
         ("rain", "2.54", "mm", 2.54),
         ("rain", "0.1", "in", 2.54),
         ("rain", "0.254", "cm", 2.54),
@@ -60,6 +61,7 @@ from custom_components.smartmixin.convert import UnusableStateError, accepts_uni
         ("indoor_co2", "812000", "ppb", 812),
         ("soil_1_moisture_cb", "35", "cbar", 35),
         ("soil_1_moisture_cb", "35", "kPa", 35),
+        ("soil_1_moisture_cb", "5.07632", "psi", 35.0),  # what a US Home Assistant shows
         ("leak_1", "on", None, 1),
         ("leak_1", "off", None, 0),
         ("leak_1", "1", None, 1),
@@ -70,7 +72,7 @@ from custom_components.smartmixin.convert import UnusableStateError, accepts_uni
 )
 def test_values(field, state, unit, expected):
     value = convert(field, state, unit)
-    assert value == expected
+    assert value == pytest.approx(expected, abs=5e-5)
     assert isinstance(value, int) or not contract.FIELDS[field].integer
 
 
@@ -134,14 +136,8 @@ def test_every_field_takes_the_servers_own_unit():
         ("solar_radiation", UnitOfIrradiance),
         ("illuminance", [LIGHT_LUX]),
         ("pm2_5", [CONCENTRATION_MICROGRAMS_PER_CUBIC_METER]),
-        (
-            "pressure_sea_level",
-            [
-                u
-                for u in UnitOfPressure
-                if u in ("hPa", "mbar", "inHg", "mmHg", "kPa", "psi", "bar", "Pa", "cbar")
-            ],
-        ),
+        ("pressure_sea_level", UnitOfPressure),
+        ("soil_1_moisture_cb", UnitOfPressure),
         ("wind_speed", [u for u in UnitOfSpeed if "/h" not in u or u == "km/h"]),
     ],
 )
@@ -151,6 +147,24 @@ def test_every_unit_a_user_can_choose(field, units):
     assert units
     for unit in units:
         assert accepts_unit(field, str(unit)), unit
+
+
+@pytest.mark.parametrize("speed", [3.5, 7.5, 11.5])
+def test_wind_speeds_survive_the_servers_rounding(speed):
+    """It stores whole km/h: 3.4999 instead of 3.5 would lose one."""
+    assert convert("wind_speed", str(speed), "km/h") * 3.6 >= speed
+
+
+def test_a_value_too_large_once_converted():
+    """Infinity is not JSON: it would block its whole batch for ever."""
+    with pytest.raises(UnusableStateError):
+        convert("rain", "1e308", "in")
+
+
+@pytest.mark.parametrize(("field", "state"), [("uv", "on"), ("uv", "2026-12-22T12:00:00+00:00")])
+def test_states_of_other_kinds_are_not_numbers(field, state):
+    with pytest.raises(UnusableStateError):
+        convert(field, state, None)
 
 
 def test_no_negative_zero():

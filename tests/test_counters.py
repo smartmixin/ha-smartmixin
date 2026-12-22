@@ -68,3 +68,17 @@ def test_a_counter_that_reads_zero_for_a_moment():
 
 def test_a_reset_then_rain():
     assert sum(feed([12.0, 0.0, 0.2, 0.6])[1:]) == pytest.approx(0.6)
+
+
+def test_steps_too_small_to_book_add_up():
+    assert sum(feed([10 + i * 0.0004 for i in range(5001)])[1:]) == pytest.approx(2.0, abs=0.001)
+
+
+def test_a_counter_known_to_hold_its_value_was_not_away():
+    held, away = (Counter(RAIN, daily=False, zone=UTC) for _ in range(2))
+    for counter in (held, away):
+        assert counter.hold(NOON) is None
+        counter.advance(100.0, NOON)
+    assert held.hold(NOON + 3 * 86400) == 0.0
+    assert held.advance(100.2, NOON + 3 * 86400 + 60) == 0.2
+    assert away.advance(100.2, NOON + 3 * 86400 + 60) == 0.0

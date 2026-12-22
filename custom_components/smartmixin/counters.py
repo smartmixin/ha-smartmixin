@@ -5,6 +5,9 @@ station gives the same rain whether its gateway uploads by itself or through Hom
 ``tests/fixtures/counter_vectors.json`` holds what the backend books on generated counters;
 change a rule there first.
 
+One addition: ``hold``, for a counter that was there but not read again since the last record.
+The backend only sees readings.
+
 Left to the server, which has the history for it: rain that is plausible record by record but
 not over hours. The rules, for a counter read once per record:
 
@@ -155,6 +158,13 @@ class Counter:
         self._daily = daily
         self._zone = zone
         self._state: _State | None = None
+        self._held_until: int | None = None
+
+    def hold(self, at: int) -> float | None:
+        """The counter was there until ``at`` and said nothing new: no rain, and no reading to
+        judge either. What to book, as ``advance``."""
+        self._held_until = at
+        return None if self._state is None else 0.0
 
     def advance(self, value: float, at: int) -> float | None:
         """What to book for ``value`` read at ``at``; None for the first one."""
@@ -169,7 +179,13 @@ class Counter:
         since_midnight = local.hour * 3600 + local.minute * 60 + local.second
         new_day = local.date() != datetime.fromtimestamp(state.at, self._zone).date()
         elapsed = at - state.at
-        is_long_gap = new_day and not self._daily and elapsed > LONG_GAP_S
+        # A counter known to have held its value was not away (rule 7).
+        there = max(state.at, self._held_until or 0)
+        is_long_gap = (
+            not self._daily
+            and at - there > LONG_GAP_S
+            and local.date() != datetime.fromtimestamp(there, self._zone).date()
+        )
         covers_today = new_day and (self._daily or is_long_gap)
         return _When(
             at=at,
@@ -242,7 +258,7 @@ class Counter:
             if before is not None and when.at - before.since > DROPOUT_WINDOW_S:
                 before = None
         return amount, _State(
-            value,
+            value if when.is_long_gap else _without_the_rest(state.value, value, amount),
             when.at,
             before_reset=before,
             before_adopting=self._still_before_adopting(state, amount, when),
@@ -342,6 +358,11 @@ class Counter:
         if before.level > state.value and booked > self._spec.flat:
             return None  # real rain on the lower level: that one was a correction
         return before._replace(booked=booked)
+
+
+def _without_the_rest(level: float, value: float, amount: float) -> float:
+    """``value``, less what rounding left out of ``amount``: it counts with the next rise."""
+    return value if abs(level + amount - value) < 1e-6 else level + amount
 
 
 def _is_toward_the_level(state: _State, value: float) -> bool:
