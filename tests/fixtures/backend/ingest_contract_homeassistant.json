@@ -1,0 +1,875 @@
+{
+  "auth": {
+    "header": "Authorization",
+    "value": "Bearer {key}"
+  },
+  "available": false,
+  "content_length_required": true,
+  "fields": [
+    {
+      "integer": false,
+      "name": "temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "humidity",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "dewpoint",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "heat_index",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "wind_chill",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "humidex",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "apparent_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "pressure_sea_level",
+      "quantity": "pressure",
+      "shape": "instant",
+      "unit": "hPa"
+    },
+    {
+      "integer": false,
+      "name": "pressure_station",
+      "quantity": "pressure",
+      "shape": "instant",
+      "unit": "hPa"
+    },
+    {
+      "integer": false,
+      "name": "wind_speed",
+      "quantity": "speed",
+      "shape": "instant",
+      "unit": "m/s"
+    },
+    {
+      "integer": false,
+      "name": "wind_dir",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "°"
+    },
+    {
+      "integer": false,
+      "name": "wind_gust",
+      "quantity": "speed",
+      "shape": "instant",
+      "unit": "m/s"
+    },
+    {
+      "integer": false,
+      "name": "wind_gust_dir",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "°"
+    },
+    {
+      "integer": false,
+      "name": "solar_radiation",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "W/m²"
+    },
+    {
+      "integer": true,
+      "name": "illuminance",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "lux"
+    },
+    {
+      "integer": false,
+      "name": "uv",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "index"
+    },
+    {
+      "integer": false,
+      "name": "rain",
+      "quantity": "rain",
+      "shape": "increment",
+      "unit": "mm"
+    },
+    {
+      "integer": false,
+      "name": "rain_rate",
+      "quantity": "rain_rate",
+      "shape": "instant",
+      "unit": "mm/h"
+    },
+    {
+      "integer": false,
+      "name": "et",
+      "quantity": "rain",
+      "shape": "increment",
+      "unit": "mm"
+    },
+    {
+      "integer": true,
+      "name": "lightning_strike_count",
+      "quantity": "identity",
+      "shape": "increment",
+      "unit": "count"
+    },
+    {
+      "integer": false,
+      "name": "lightning_distance",
+      "quantity": "distance",
+      "shape": "strike_distance",
+      "unit": "km"
+    },
+    {
+      "integer": false,
+      "name": "lightning_last_distance",
+      "quantity": "distance",
+      "shape": "last_strike",
+      "unit": "km"
+    },
+    {
+      "integer": false,
+      "name": "lightning_last_time",
+      "quantity": "identity",
+      "shape": "last_strike",
+      "unit": "epoch_s"
+    },
+    {
+      "integer": false,
+      "name": "pm1_0",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "µg/m³"
+    },
+    {
+      "integer": false,
+      "name": "pm2_5",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "µg/m³"
+    },
+    {
+      "integer": false,
+      "name": "pm10_0",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "µg/m³"
+    },
+    {
+      "integer": false,
+      "name": "co2",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "ppm"
+    },
+    {
+      "integer": false,
+      "name": "indoor_co2",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "ppm"
+    },
+    {
+      "integer": false,
+      "name": "aqi_combo_co2",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "ppm"
+    },
+    {
+      "integer": false,
+      "name": "aqi_combo_pm1_0",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "µg/m³"
+    },
+    {
+      "integer": false,
+      "name": "aqi_combo_pm2_5",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "µg/m³"
+    },
+    {
+      "integer": false,
+      "name": "aqi_combo_pm4_0",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "µg/m³"
+    },
+    {
+      "integer": false,
+      "name": "aqi_combo_pm10_0",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "µg/m³"
+    },
+    {
+      "integer": false,
+      "name": "aqi_combo_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "aqi_combo_humidity",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "indoor_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "indoor_humidity",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "indoor_dewpoint",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "temp_humidity_1_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "temp_humidity_1_humidity",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "probe_1_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "soil_1_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "leaf_1_wetness_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "temp_humidity_2_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "temp_humidity_2_humidity",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "probe_2_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "soil_2_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "leaf_2_wetness_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "temp_humidity_3_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "temp_humidity_3_humidity",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "probe_3_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "soil_3_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "leaf_3_wetness_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "temp_humidity_4_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "temp_humidity_4_humidity",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "probe_4_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "soil_4_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "leaf_4_wetness_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "temp_humidity_5_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "temp_humidity_5_humidity",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "probe_5_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "soil_5_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "leaf_5_wetness_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "temp_humidity_6_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "temp_humidity_6_humidity",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "probe_6_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "soil_6_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "leaf_6_wetness_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "temp_humidity_7_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "temp_humidity_7_humidity",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "probe_7_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "soil_7_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "leaf_7_wetness_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "temp_humidity_8_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "temp_humidity_8_humidity",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "probe_8_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "soil_8_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "leaf_8_wetness_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "soil_1_moisture_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "soil_2_moisture_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "soil_3_moisture_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "soil_4_moisture_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "soil_5_moisture_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "soil_6_moisture_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "soil_7_moisture_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "soil_8_moisture_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "soil_9_moisture_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "soil_10_moisture_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "soil_11_moisture_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "soil_12_moisture_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "soil_13_moisture_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "soil_14_moisture_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "soil_15_moisture_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "soil_16_moisture_pct",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "%"
+    },
+    {
+      "integer": false,
+      "name": "soil_1_moisture_cb",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "cb"
+    },
+    {
+      "integer": false,
+      "name": "leaf_1_wetness_index",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "index"
+    },
+    {
+      "integer": false,
+      "name": "leaf_1_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "pm25_1",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "µg/m³"
+    },
+    {
+      "integer": false,
+      "name": "leak_1",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "0/1"
+    },
+    {
+      "integer": false,
+      "name": "soil_2_moisture_cb",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "cb"
+    },
+    {
+      "integer": false,
+      "name": "leaf_2_wetness_index",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "index"
+    },
+    {
+      "integer": false,
+      "name": "leaf_2_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "pm25_2",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "µg/m³"
+    },
+    {
+      "integer": false,
+      "name": "leak_2",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "0/1"
+    },
+    {
+      "integer": false,
+      "name": "soil_3_moisture_cb",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "cb"
+    },
+    {
+      "integer": false,
+      "name": "leaf_3_wetness_index",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "index"
+    },
+    {
+      "integer": false,
+      "name": "leaf_3_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "pm25_3",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "µg/m³"
+    },
+    {
+      "integer": false,
+      "name": "leak_3",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "0/1"
+    },
+    {
+      "integer": false,
+      "name": "soil_4_moisture_cb",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "cb"
+    },
+    {
+      "integer": false,
+      "name": "leaf_4_wetness_index",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "index"
+    },
+    {
+      "integer": false,
+      "name": "leaf_4_temperature",
+      "quantity": "temperature",
+      "shape": "instant",
+      "unit": "°C"
+    },
+    {
+      "integer": false,
+      "name": "pm25_4",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "µg/m³"
+    },
+    {
+      "integer": false,
+      "name": "leak_4",
+      "quantity": "identity",
+      "shape": "instant",
+      "unit": "0/1"
+    }
+  ],
+  "insecure_http": false,
+  "integration": {
+    "latest_version": "0.1.0",
+    "product": "ha-smartmixin",
+    "repository_url": "https://github.com/smartmixin/ha-smartmixin",
+    "user_agent": "ha-smartmixin/{version} homeassistant/{ha} python/{py}"
+  },
+  "max_body_bytes": 2097152,
+  "max_records_per_request": 500,
+  "method": "POST",
+  "min_record_interval_s": 15,
+  "path": "/api/push/v1/homeassistant",
+  "record": {
+    "span_s": {
+      "max": 86400,
+      "min": 1,
+      "required": false,
+      "send_on_every_record": true
+    },
+    "time": {
+      "format": "epoch_s",
+      "required": true
+    }
+  },
+  "response_codes": {
+    "client_unsupported": 403,
+    "future_timestamp": 400,
+    "insecure_transport": 403,
+    "invalid_payload": 400,
+    "method_not_allowed": 405,
+    "protocol_mismatch": 403,
+    "push_stations_disabled": 503,
+    "throttled": 429,
+    "too_many_failures": 429,
+    "too_many_records": 413,
+    "unknown_key": 401
+  },
+  "state_fields": [
+    "newest",
+    "oldest",
+    "protocol",
+    "server_time",
+    "max_records_per_request",
+    "client",
+    "min_post_interval_s",
+    "backfill_max_days",
+    "post_interval_s",
+    "min_record_interval_s"
+  ],
+  "state_method": "GET",
+  "state_url": "https://ingest.smartmixin.io/api/push/v1/homeassistant/state",
+  "transports": [
+    {
+      "port": 443,
+      "scheme": "https"
+    }
+  ],
+  "unit_table": {
+    "distance": "km",
+    "pressure": "hPa",
+    "rain": "mm",
+    "rain_rate": "mm/h",
+    "speed": "m/s",
+    "temperature": "°C"
+  },
+  "units": "metricwx",
+  "url": "https://ingest.smartmixin.io/api/push/v1/homeassistant"
+}
