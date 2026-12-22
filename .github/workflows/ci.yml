@@ -53,8 +53,10 @@ jobs:
         with:
           python-version: "3.14"
       - run: pip install -r ${{ matrix.requirements }}
-      # The plugin does not always install the versions Home Assistant pins.
-      - run: pip install $(python tools/ha_constraints.py)
+      # The plugin does not always install the versions Home Assistant pins. Two steps, so that
+      # a crash of the script fails the job, and an empty list (nothing to re-pin) does not.
+      - run: python tools/ha_constraints.py > ha-pins.txt
+      - run: if [ -s ha-pins.txt ]; then pip install $(cat ha-pins.txt); fi
       - run: python -c "from homeassistant.const import __version__; print('homeassistant', __version__)"
       - run: pytest -q
 
@@ -65,14 +67,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: home-assistant/actions/hassfest@master
 
+  # HACS validates the GitHub repository itself (description, topics, issues, a public repo),
+  # not the checkout, at the ref of the event.
   hacs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
       - uses: hacs/action@main
         with:
           category: integration
+          comment: false
           # The icons ship in custom_components/smartmixin/brand/ (Home Assistant 2026.3+),
           # not in the home-assistant/brands repository.
           ignore: brands

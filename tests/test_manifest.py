@@ -12,9 +12,22 @@ ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = json.loads((ROOT / "custom_components/smartmixin/manifest.json").read_text())
 HACS = json.loads((ROOT / "hacs.json").read_text())
 
-# The server reads the version from the User-Agent; it parses SemVer with an
-# optional "-beta.N" suffix ("0.1.0b1" would be "unknown" there).
-SERVER_VERSION = re.compile(r"^\d+\.\d+\.\d+(-beta\.\d+)?$")
+# The server reads the version from the User-Agent with this pattern, copied from
+# the backend's apps/core/client_version.py (_VERSION_PATTERN, 40 characters at
+# most). Anything it does not match is an "unknown" client there, which the
+# server can neither warn nor stop. The suffix is ignored: a beta counts as its
+# release. We also require all three parts and only "-beta.N" as a suffix.
+SERVER_VERSION = re.compile(
+    r"([0-9]{1,4})\.([0-9]{1,4})(?:\.([0-9]{1,4}))?(?:[-+][0-9A-Za-z.+-]{1,24})?"
+)
+OUR_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[0-9]+)?")
+
+
+def server_version(raw: str) -> tuple[int, int, int] | None:
+    if len(raw) > 40 or not (match := SERVER_VERSION.fullmatch(raw)):
+        return None
+    major, minor, patch = match.groups()
+    return int(major), int(minor), int(patch or 0)
 
 
 def test_domain():
@@ -22,8 +35,20 @@ def test_domain():
 
 
 def test_version_is_one_the_server_parses():
-    assert SERVER_VERSION.match(MANIFEST["version"]), MANIFEST["version"]
-    assert not SERVER_VERSION.match("0.1.0b1")
+    version = MANIFEST["version"]
+    assert OUR_VERSION.fullmatch(version), version
+    release = version.split("-", 1)[0]
+    assert server_version(version) == tuple(int(p) for p in release.split("."))
+
+
+def test_server_version_parser_copy():
+    """Known-good and known-bad cases of the backend's own tests."""
+    assert server_version("0.1.0-beta.1") == (0, 1, 0)
+    assert server_version("1.12.3") == (1, 12, 3)
+    assert server_version("0.1.0b1") is None
+    assert server_version("10000.0.0") is None
+    assert server_version("\u0660.\u0661.\u0660") is None
+    assert not OUR_VERSION.fullmatch("0.1.0-rc.1")
 
 
 def test_required_manifest_keys():

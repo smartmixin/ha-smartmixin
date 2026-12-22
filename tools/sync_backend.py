@@ -25,6 +25,7 @@ import argparse
 import json
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -39,10 +40,17 @@ SPEC_DIR = "homeassistant-spec"
 PROTOCOL = "homeassistant"
 
 
+class SyncError(RuntimeError):
+    """A git command failed: nothing was written."""
+
+
 def _git(backend: Path, *args: str) -> str:
-    return subprocess.run(
-        ["git", "-C", str(backend), *args], check=True, capture_output=True, text=True
-    ).stdout
+    result = subprocess.run(
+        ["git", "-C", str(backend), *args], capture_output=True, text=True, check=False
+    )
+    if result.returncode != 0:
+        raise SyncError(f"git {' '.join(args)}: {result.stderr.strip()}")
+    return result.stdout
 
 
 def _dump(value: Any) -> str:
@@ -115,35 +123,48 @@ def write_contract_module() -> None:
     CONTRACT_MODULE.write_text(render_contract(block, source), encoding="utf-8")
 
 
-def sync(backend: Path, ref: str) -> None:
-    commit = _git(backend, "rev-parse", f"{ref}^{{commit}}").strip()
+def _read_backend(backend: Path, ref: str) -> dict[str, str]:
+    """Every file the sync writes, by path relative to FIXTURES, read before any write."""
+    commit = _git(backend, "rev-parse", "--verify", f"{ref}^{{commit}}").strip()
     contract = json.loads(_git(backend, "show", f"{commit}:{BACKEND_CONTRACT}"))
-    FIXTURES.mkdir(parents=True, exist_ok=True)
-    (FIXTURES / "ingest_contract_homeassistant.json").write_text(
-        _dump(contract["protocols"][PROTOCOL]), encoding="utf-8"
-    )
-    (FIXTURES / BASELINE).write_text(
-        _git(backend, "show", f"{commit}:{BACKEND_COMPAT}/{BASELINE}"), encoding="utf-8"
-    )
-    spec = FIXTURES / SPEC_DIR
-    spec.mkdir(exist_ok=True)
-    for old in spec.iterdir():
-        old.unlink()
-    names = _git(backend, "ls-tree", "--name-only", f"{commit}:{BACKEND_COMPAT}/{SPEC_DIR}")
-    for name in names.split():
-        (spec / name).write_text(
-            _git(backend, "show", f"{commit}:{BACKEND_COMPAT}/{SPEC_DIR}/{name}"),
-            encoding="utf-8",
+    files = {
+        "ingest_contract_homeassistant.json": _dump(contract["protocols"][PROTOCOL]),
+        BASELINE: _git(backend, "show", f"{commit}:{BACKEND_COMPAT}/{BASELINE}"),
+    }
+    listing = _git(backend, "ls-tree", "-z", f"{commit}:{BACKEND_COMPAT}/{SPEC_DIR}")
+    for entry in filter(None, listing.split("\0")):
+        meta, name = entry.split("\t", 1)
+        if meta.split()[1] != "blob":
+            raise SyncError(f"{SPEC_DIR}/{name} is not a file")
+        files[f"{SPEC_DIR}/{name}"] = _git(
+            backend, "show", f"{commit}:{BACKEND_COMPAT}/{SPEC_DIR}/{name}"
         )
     source = {
         "backend_commit": commit,
         "committed_at": _git(backend, "show", "-s", "--format=%cI", commit).strip(),
         "contract_version": contract["version"],
-        "ref": ref,
     }
-    (FIXTURES / "SOURCE.json").write_text(_dump(source), encoding="utf-8")
+    files["SOURCE.json"] = _dump(source)
+    return files
+
+
+def sync(backend: Path, ref: str) -> None:
+    files = _read_backend(backend, ref)
+    # Write a complete new copy next to the old one, then swap: a failure leaves the
+    # old copy untouched.
+    FIXTURES.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=FIXTURES.parent) as tmp:
+        staged = Path(tmp) / "backend"
+        for relative, text in files.items():
+            path = staged / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        if FIXTURES.exists():
+            FIXTURES.rename(Path(tmp) / "old")
+        staged.rename(FIXTURES)
     write_contract_module()
-    print(f"synced from backend {commit[:10]} ({ref})")
+    source = json.loads(files["SOURCE.json"])
+    print(f"synced from backend {source['backend_commit'][:10]} ({ref})")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -161,7 +182,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.backend is None:
         parser.error("--backend is required unless --render is given")
-    sync(args.backend, args.ref)
+    try:
+        sync(args.backend, args.ref)
+    except SyncError as error:
+        print(f"sync failed, nothing changed: {error}", file=sys.stderr)
+        return 1
     return 0
 
 
