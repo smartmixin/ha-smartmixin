@@ -1,3 +1,5 @@
 # Newest Home Assistant the test plugin supports (pins homeassistant==2026.10.4).
 pytest-homeassistant-custom-component==0.13.375
+# As Home Assistant's ecowitt integration asks for in that version.
+aioecowitt==2026.6.0
 ruff==0.16.10
