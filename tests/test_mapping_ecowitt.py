@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import time
+from dataclasses import replace
 from http import HTTPStatus
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -18,9 +19,11 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smartmixin import contract
 from custom_components.smartmixin.builder import Observation, RecordBuilder
-from custom_components.smartmixin.mapping import propose, rain_sources
+from custom_components.smartmixin.mapping import Reason, decide
+from custom_components.smartmixin.mapping import propose as propose_any
 from custom_components.smartmixin.mapping.ecowitt import (
     field_of,
+    is_fed,
     key_of,
     protocol_name,
     rain_counter_of,
@@ -31,6 +34,16 @@ FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "ecowitt.json").read_
 CAPTURES = FIXTURE["captures"]
 # Read by the backend from the upload, but not in a record: cumulated, or another gauge's.
 NOT_INSTANT = {"rain_rate", "rain_rate_piezo"}
+
+
+@pytest.fixture
+def propose(hass):
+    """As the setup calls it."""
+
+    def call(entities, **kwargs):
+        return propose_any(entities, metric=hass.config.units is METRIC_SYSTEM, **kwargs)
+
+    return call
 
 
 @pytest.fixture(params=[METRIC_SYSTEM, US_CUSTOMARY_SYSTEM], ids=["metric", "imperial"])
@@ -57,10 +70,10 @@ def upload(request, hass, hass_client_no_auth):
 
 
 @pytest.mark.parametrize("name", CAPTURES)
-async def test_same_values_as_a_direct_upload(hass, upload, name):
+async def test_same_values_as_a_direct_upload(upload, propose, name):
     proposal = propose(await upload(name))
     assert proposal.to_place == ()
-    assert proposal.left_out == ()
+    assert {n.reason for n in proposal.not_sent} <= {Reason.NO_FIELD}
     entities = {e.id: e for e in await upload(name)}
     builder = RecordBuilder(proposal.known, zone=ZoneInfo("UTC"))
     now = time.time()
@@ -88,7 +101,7 @@ async def test_same_values_as_a_direct_upload(hass, upload, name):
         ("ws2900", ["totalrainin"], ["bucket"]),
     ],
 )
-async def test_rain_gauges(upload, name, counters, kinds):
+async def test_rain_gauges(upload, propose, name, counters, kinds):
     """The counter that starts again least often, for each gauge, with its own rate."""
     proposal = propose(await upload(name))
     assert [protocol_name(key_of(r.counter)) for r in proposal.rain] == counters
@@ -97,33 +110,48 @@ async def test_rain_gauges(upload, name, counters, kinds):
         assert rain.daily is False
         rate = {"bucket": "rainratein", "piezo": "rrain_piezo"}[rain.kind]
         assert protocol_name(key_of(rain.rate)) == rate
-        assert [(s.field, s.daily) for s in rain_sources(rain)] == [
+        sources = decide(proposal, {}, rain).sources
+        assert [(s.field, s.daily) for s in sources if s not in proposal.known] == [
             ("rain", False),
             ("rain_rate", False),
         ]
 
 
 @pytest.mark.parametrize(
-    ("bucket", "piezo", "event", "first"),
+    ("bucket", "piezo", "event", "first", "sure"),
     [
-        ("3.909", "4.114", "0.063", "bucket"),  # as captured: two real gauges
-        ("0.000", "4.114", "0.063", "piezo"),  # the placeholder of a console without a bucket
-        ("0.150", "0.200", "0.063", "piezo"),  # 3.8 mm in a year is one too
-        ("0.700", "9.000", "0.063", "piezo"),  # 18 mm against 229: it drifted
-        ("0.700", "4.114", "0.063", "bucket"),  # 18 mm against 104: a dry year
-        ("0.700", "9.000", "9.500", "bucket"),  # an event above its year: a broken piezo
-        ("0.000", "0.000", "0.000", "bucket"),
+        ("3.909", "4.114", "0.063", "bucket", True),  # as captured: two real gauges
+        ("0.000", "4.114", "0.063", "piezo", True),  # the placeholder of a console without a bucket
+        ("0.150", "0.200", "0.063", "piezo", True),  # 3.8 mm in a year is one too
+        ("0.700", "9.000", "0.063", "piezo", True),  # 18 mm against 229: it drifted
+        ("0.700", "4.114", "0.063", "bucket", True),  # 18 mm against 104: a dry year
+        ("0.900", "20.00", "0.063", "bucket", True),  # 23 mm is no drift
+        ("0.700", "9.000", "9.500", "bucket", True),  # an event above its year: a broken piezo
+        ("0.050", "9.000", "9.500", "bucket", True),  # and broken it stays, in January too
+        ("0.000", "0.000", "0.000", "bucket", True),
     ],
 )
-async def test_which_of_two_gauges_comes_first(upload, bucket, piezo, event, first):
-    """The backend's rule (ecowitt/measures/rain.py). The user can choose the other one."""
+async def test_which_of_two_gauges_comes_first(upload, propose, bucket, piezo, event, first, sure):
+    """The backend's rule. The user can choose the other one."""
     changes = {"yearlyrainin": bucket, "yrain_piezo": piezo, "erain_piezo": event}
     proposal = propose(await upload("gw2000a_2", changes))
-    assert proposal.rain[0].kind == first
+    assert (proposal.rain[0].kind, proposal.rain_is_sure) == (first, sure)
     assert len(proposal.rain) == 2
 
 
-async def test_a_console_with_only_a_day_counter(upload):
+@pytest.mark.parametrize("silent", ["yearlyrainin", "yrain_piezo"])
+async def test_two_gauges_not_heard_yet(upload, propose, silent):
+    """Just after a start of Home Assistant: a question, not a guess that would record no rain."""
+    entities = [
+        replace(e, value=None) if protocol_name(key_of(e)) == silent else e
+        for e in await upload("gw2000a_2")
+    ]
+    proposal = propose(entities)
+    assert len(proposal.rain) == 2
+    assert not proposal.rain_is_sure
+
+
+async def test_a_console_with_only_a_day_counter(upload, propose):
     """It starts again at midnight, which the counting must know."""
     only = (None, ("bucket", "daily"))
     entities = [e for e in await upload("ws2900") if rain_counter_of(key_of(e)) in only]
@@ -131,23 +159,92 @@ async def test_a_console_with_only_a_day_counter(upload):
     assert rain.daily is True
 
 
-async def test_strikes_are_a_day_counter(upload):
+async def test_a_counter_the_gateway_no_longer_sends(upload, propose):
+    entities = [
+        replace(e, value=None) if key_of(e).startswith("totalrain") else e
+        for e in await upload("ws2900")
+    ]
+    (rain,) = propose(entities).rain
+    assert protocol_name(key_of(rain.counter)) == "monthlyrainin"
+
+
+@pytest.mark.parametrize(
+    ("name", "order"),
+    [
+        (
+            "gw1100b",
+            ["totalrainin", "yearlyrainin", "monthlyrainin", "weeklyrainin", "dailyrainin"],
+        ),
+        ("gw3000a", ["yrain_piezo", "mrain_piezo", "wrain_piezo", "drain_piezo", "erain_piezo"]),
+    ],
+)
+async def test_counters_from_the_longest(upload, propose, name, order):
+    """After a time without Home Assistant, less is lost."""
+    entities = await upload(name)
+    for expected in order:
+        (rain,) = propose(entities).rain
+        assert protocol_name(key_of(rain.counter)) == expected
+        assert rain.daily is (expected in ("dailyrainin", "drain_piezo"))
+        entities = [e for e in entities if protocol_name(key_of(e)) != expected]
+
+
+async def test_strikes_are_a_day_counter(upload, propose):
     sources = {s.field: s.daily for s in propose(await upload("gw2000a_2")).known}
     assert sources["lightning_strike_count"] is True
     assert {"lightning_last_distance", "lightning_last_time"} <= set(sources)
 
 
-async def test_a_second_gateway_does_not_replace_the_first(hass, upload):
-    await upload("gw3000a")
-    entities = await upload("gw1100b", {"PASSKEY": "F" * 32})
-    proposal = propose(entities)
-    fields = [s.field for s in proposal.known]
-    assert len(fields) == len(set(fields))
-    assert proposal.left_out
-    first = {s.field: s.entity for s in proposal.known}
-    outside = {e.id for e in proposal.left_out}
-    assert first["temperature"] not in outside
+async def test_a_second_gateway(upload, propose):
+    """The first one gives what both have; the second stays there when it was stored."""
+    entities = await upload("gw3000a")
+    first = {e.id for e in entities}
+    both = await upload("gw1100b", {"PASSKEY": "F" * 32})
+    second = {e.id for e in both} - first
+    ordered = sorted(both, key=lambda e: e.id in second)
+    proposal = propose(ordered)
+    by_field = {s.field: s for s in proposal.known}
+    assert len(by_field) == len(proposal.known)
+    assert by_field["temperature"].entity in first
+    assert by_field["soil_1_moisture_pct"].entity in second
+    twice = {n.entity.id for n in proposal.not_sent if n.reason is Reason.ALREADY_GIVEN}
+    assert twice
+    assert twice <= second
+    # A question: rain is rarely the same in two places.
     assert len(proposal.rain) == 2
+    assert not proposal.rain_is_sure
+    again = propose(sorted(both, key=lambda e: e.id in first), stored=proposal.known)
+    assert set(again.known) == set(proposal.known)
+
+
+@pytest.mark.parametrize("name", CAPTURES)
+async def test_after_a_change_of_units(hass, upload, propose, name):
+    """The entities in the former units stay in Home Assistant, and never change again."""
+    before = propose(await upload(name))
+    metric = hass.config.units is METRIC_SYSTEM
+    hass.config.units = US_CUSTOMARY_SYSTEM if metric else METRIC_SYSTEM
+    (entry,) = hass.config_entries.async_entries("ecowitt")
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    entities = await upload(name)
+    values = {e.id: e.value for e in entities}
+    after = propose(entities)
+    # One that never saw a lightning has no distance in miles.
+    either = {"lightning_last_distance"}
+    assert {s.field for s in after.known} | either == {s.field for s in before.known} | either
+    assert {s.entity for s in after.known} != {s.entity for s in before.known}
+    empty = {s.field for s in after.known if values[s.entity] is None}
+    assert empty <= {"lightning_last_distance", "lightning_last_time"}
+    for rain in after.rain:
+        assert rain.counter.value is not None
+        assert rain.rate.value is not None
+    assert {n.reason for n in after.not_sent} <= {Reason.NO_FIELD}
+
+
+async def test_what_smartmixin_does_not_store_is_said(upload, propose):
+    entities = await upload("gw3000a")
+    said = {key_of(n.entity) for n in propose(entities).not_sent}
+    assert said & {"vpd", "maxdailygust", "maxdailygustkmh"}
+    # The counters not chosen, and the rates, are no loss.
+    assert not said & {"drain_piezo", "drain_piezomm", "rrain_piezo", "rrain_piezomm"}
 
 
 def test_every_key_of_the_integration_is_decided():
@@ -180,3 +277,14 @@ def test_metric_names_are_the_protocols():
         "uv": "uv",
     }  # fmt: skip
     assert {key: protocol_name(key) for key in metric} == metric
+
+
+def test_one_entity_of_each_pair_is_fed():
+    """Against the integration's own lists of what it creates in each unit system."""
+    from homeassistant.components.ecowitt.sensor import _IMPERIAL, _METRIC
+
+    for key, mapping in SENSOR_MAP.items():
+        if field_of(key) is None and rain_counter_of(key) is None:
+            continue
+        assert is_fed(key, metric=True) == (mapping.stype not in _IMPERIAL), key
+        assert is_fed(key, metric=False) == (mapping.stype not in _METRIC), key

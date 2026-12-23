@@ -10,28 +10,33 @@ from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smartmixin import contract
-from custom_components.smartmixin.convert import accepts_unit
+from custom_components.smartmixin.builder import RecordBuilder, Source
 from custom_components.smartmixin.mapping import (
+    Conflict,
+    Entity,
     Kind,
     Place,
-    assign,
-    propose,
-    rain_sources,
-    suggest_place,
+    Reason,
+    decide,
+    entities_of_devices,
 )
-from custom_components.smartmixin.mapping.entities import Entity, entities_of_devices
-from custom_components.smartmixin.mapping.generic import FIELDS_BY_PLACE, kind_of
+from custom_components.smartmixin.mapping import propose as propose_any
+from custom_components.smartmixin.mapping.generic import FIELDS_BY_PLACE, read
+
+
+def propose(entities, **kwargs):
+    return propose_any(entities, metric=True, **kwargs)
 
 
 def sensor(name, device_class=None, unit=None, state_class="measurement", **changes):
     entity = Entity(
-        id=changes.pop("id", name),
+        id=name,
         entity_id=f"sensor.{name}",
         platform="mqtt",
         unique_id=f"0x00158d0001_{name}",
-        device_id=changes.pop("device_id", "device"),
+        device_id="device",
         name="Max's bedroom",
-        original_name=changes.pop("original_name", name.replace("_", " ")),
+        original_name=name.replace("_", " "),
         device_class=device_class,
         state_class=state_class,
         unit=unit,
@@ -42,98 +47,185 @@ def sensor(name, device_class=None, unit=None, state_class="measurement", **chan
     return replace(entity, **changes)
 
 
-@pytest.mark.parametrize(
-    ("entity", "kind"),
-    [
-        (sensor("temperature", "temperature", "°C"), Kind.TEMPERATURE),
-        (sensor("temperature", "temperature", "°F"), Kind.TEMPERATURE),
-        (sensor("humidity", "humidity", "%"), Kind.HUMIDITY),
-        (sensor("pressure", "atmospheric_pressure", "hPa"), Kind.PRESSURE),
-        (sensor("pressure", "pressure", "inHg"), Kind.PRESSURE),
-        (sensor("wind_speed", "wind_speed", "km/h"), Kind.WIND_SPEED),
-        (sensor("wind_gust", "wind_speed", "km/h"), Kind.WIND_GUST),
-        (sensor("wind", "wind_speed", "km/h", translation_key="gust_strength"), Kind.WIND_GUST),
-        (sensor("wind_direction", "wind_direction", "°", "measurement_angle"), Kind.WIND_DIR),
-        (sensor("wind_dir_deg", None, "°"), Kind.WIND_DIR),
-        (sensor("solar_radiation", "irradiance", "W/m²"), Kind.SOLAR),
-        (sensor("light", "illuminance", "lx"), Kind.ILLUMINANCE),
-        (sensor("uv", None, "UV index"), Kind.UV),
-        (sensor("rain_rate", "precipitation_intensity", "mm/h"), Kind.RAIN_RATE),
-        (sensor("pm1", "pm1", "μg/m³"), Kind.PM1),
-        (sensor("pm25", "pm25", "µg/m³"), Kind.PM2_5),
-        (sensor("pm10", "pm10", "µg/m³"), Kind.PM10),
-        (sensor("co2", "carbon_dioxide", "ppm"), Kind.CO2),
-        (sensor("soil_moisture", "moisture", "%"), Kind.SOIL_MOISTURE),
-        (sensor("leak", "moisture", None, None, entity_id="binary_sensor.leak"), Kind.LEAK),
-        (sensor("mean_sea_level_pressure", "atmospheric_pressure", "hPa"), Kind.PRESSURE),
-        # Not a measure of the weather here, or not one to send.
-        (sensor("device_temperature", "temperature", "°C", diagnostic=True), None),
-        (sensor("dew_point", "temperature", "°C"), None),
-        (sensor("x", "temperature", "°C", translation_key="feels_like"), None),
-        (sensor("heat_index", "temperature", "°C"), None),
-        (sensor("apparent_temperature", "temperature", "°C"), None),
-        (sensor("temperature_max", "temperature", "°C"), None),
-        (sensor("max_daily_gust", "wind_speed", "km/h"), None),
-        (sensor("wind_lull", "wind_speed", "km/h"), None),
-        (sensor("pm25_24h", "pm25", "µg/m³"), None),
-        (sensor("pm25_average", "pm25", "µg/m³"), None),
-        (sensor("temperature_forecast", "temperature", "°C"), None),
-        (sensor("absolute_humidity", "absolute_humidity", "g/m³"), None),
-        (sensor("humidity", "humidity", None), None),
-        (sensor("rain_today", "precipitation", "mm", "total_increasing"), None),
-        (sensor("rain_state", "moisture", None, None, entity_id="binary_sensor.rain_state"), None),
-        (sensor("battery", "battery", "%"), None),
-        (sensor("angle", None, "°"), None),
-        (sensor("state", None, None, None), None),
-    ],
-    ids=lambda v: v.id if isinstance(v, Entity) else str(v),
-)
-def test_what_a_sensor_measures(entity, kind):
-    assert kind_of(entity) == kind
-
-
-def test_every_field_that_can_be_chosen_exists():
-    for kind, places in FIELDS_BY_PLACE.items():
-        for place, template in places.items():
-            assert template.format(n=1) in contract.FIELDS, (kind, place)
-
-
-def test_nothing_is_sent_before_the_user_said_where():
-    """Outdoor measures are public: a bedroom must never become the weather of a town."""
-    entities = [sensor("temperature", "temperature", "°C"), sensor("humidity", "humidity", "%")]
-    proposal = propose(entities)
-    assert proposal.known == ()
-    assert [(p.entity.id, p.kind) for p in proposal.to_place] == [
-        ("temperature", Kind.TEMPERATURE),
-        ("humidity", Kind.HUMIDITY),
-    ]
-
-
 T = sensor("temperature", "temperature", "°C")
 H = sensor("humidity", "humidity", "%")
 LUX = sensor("light", "illuminance", "lx")
 SOIL = sensor("moisture", "moisture", "%")
+WIND = sensor("wind", "wind_speed", "m/s")
+GUST = sensor("wind_gust", "wind_speed", "m/s")
+RAIN = sensor("rain", "precipitation", "mm", "total_increasing")
+RATE = sensor("rate", "precipitation_intensity", "mm/h")
+LEAK = sensor("leak", "moisture", None, None, entity_id="binary_sensor.leak")
 
 
 def on(device, *entities):
     return [replace(e, id=f"{device}.{e.id}", device_id=device) for e in entities]
 
 
-def fields(assigned):
-    return {source.entity: source.field for source in assigned.sources}
+@pytest.mark.parametrize(
+    ("entity", "expected"),
+    [
+        (T, Kind.TEMPERATURE),
+        (replace(T, unit="°F"), Kind.TEMPERATURE),
+        (H, Kind.HUMIDITY),
+        (sensor("pressure", "atmospheric_pressure", "hPa"), Kind.PRESSURE),
+        (sensor("pressure", "pressure", "inHg"), Kind.PRESSURE),
+        (sensor("mean_sea_level_pressure", "atmospheric_pressure", "hPa"), Kind.PRESSURE),
+        (WIND, Kind.WIND_SPEED),
+        (GUST, Kind.WIND_GUST),
+        (replace(WIND, translation_key="gust_strength"), Kind.WIND_GUST),
+        (replace(WIND, original_name="Rafale"), Kind.WIND_GUST),
+        (replace(WIND, original_name="Windböe"), Kind.WIND_GUST),
+        (sensor("wind_direction", "wind_direction", "°", "measurement_angle"), Kind.WIND_DIR),
+        (sensor("wind_dir_deg", None, "°"), Kind.WIND_DIR),
+        # Netatmo and Ambient Weather.
+        (sensor("gust_angle", "wind_direction", "°"), Kind.WIND_GUST_DIR),
+        (sensor("x", "wind_direction", "°", unique_id="3C:61_windgustdir"), Kind.WIND_GUST_DIR),
+        (sensor("solar_radiation", "irradiance", "W/m²"), Kind.SOLAR),
+        (LUX, Kind.ILLUMINANCE),
+        (sensor("uv", None, "UV index"), Kind.UV),
+        (sensor("uv", None, "UVI"), Kind.UV),
+        (RATE, Kind.RAIN_RATE),
+        (sensor("pm1", "pm1", "μg/m³"), Kind.PM1),
+        (sensor("pm25", "pm25", "µg/m³"), Kind.PM2_5),
+        (sensor("pm10", "pm10", "µg/m³"), Kind.PM10),
+        (sensor("co2", "carbon_dioxide", "ppm"), Kind.CO2),
+        (SOIL, Kind.SOIL_MOISTURE),
+        (LEAK, Kind.LEAK),
+        # Not a measure of now.
+        *(
+            (sensor(name, "temperature", "°C"), Reason.NOT_A_MEASURE)
+            for name in (
+                "dew_point", "feels_like", "heat_index", "wind_chill", "chill", "humidex",
+                "apparent_temperature", "wet_bulb", "realfeel", "temperature_max", "min_temp",
+                "temperature_forecast", "temperature_24h", "last_hour", "hourly_temperature",
+                "highest", "lowest", "high_temperature", "normal_low", "trend", "target",
+                "Taupunkt", "Point de rosée", "Température ressentie", "Gefühlte Temperatur",
+            )
+        ),
+        (replace(T, translation_key="feels_like"), Reason.NOT_A_MEASURE),
+        (sensor("max_daily_gust", "wind_speed", "km/h"), Reason.NOT_A_MEASURE),
+        (sensor("wind_lull", "wind_speed", "km/h"), Reason.NOT_A_MEASURE),
+        (sensor("vapor_pressure", "pressure", "hPa"), Reason.NOT_A_MEASURE),
+        (sensor("vpd", "pressure", "hPa"), Reason.NOT_A_MEASURE),
+        (sensor("pm25_24h", "pm25", "µg/m³"), Reason.NOT_A_MEASURE),
+        (sensor("pm25_average", "pm25", "µg/m³"), Reason.NOT_A_MEASURE),
+        (sensor("humidity", "humidity", None), Reason.WRONG_UNIT),
+        (sensor("pressure", "pressure", "°C"), Reason.WRONG_UNIT),
+        # Of no interest here: not worth a word.
+        (replace(T, diagnostic=True), None),
+        (replace(LEAK, original_name="Rain state"), None),
+        (replace(LEAK, original_name="Regen"), None),
+        (sensor("absolute_humidity", "absolute_humidity", "g/m³"), None),
+        (sensor("battery", "battery", "%"), None),
+        (sensor("angle", None, "°"), None),
+        (sensor("state", None, None, None), None),
+    ],
+    ids=lambda v: v.id if isinstance(v, Entity) else str(v),
+)  # fmt: skip
+def test_what_a_sensor_measures(entity, expected):
+    assert read(entity) == expected
+
+
+@pytest.mark.parametrize(
+    "unique_id",
+    [
+        "00:15:8d:00:02:45:dc:53-1-1026",  # Zigbee, an Aqara
+        "A4:C1:38:5D:8D:18-temperature",  # Bluetooth
+        "70:ee:50:3d:12:aa-temperature",  # Netatmo
+        "0x00158d00024d1h_temperature"[:20] + "_temperature",
+        "7d8e4b1a-3d5f-4c1d-9d2d-8d7d6d5d4d3d",
+        "1h2k3-24 temperature",
+        12345,
+    ],
+)
+def test_addresses_are_not_words(unique_id):
+    """``8d`` in a Xiaomi address is not eight days."""
+    assert read(replace(T, unique_id=str(unique_id))) is Kind.TEMPERATURE
+    assert len(propose([replace(RAIN, unique_id=str(unique_id))]).rain) == 1
+
+
+def test_where_each_measure_can_go():
+    """Outdoor measures are public. Nothing from inside a house may go to one of them."""
+    public = {
+        template
+        for places in FIELDS_BY_PLACE.values()
+        for place, template in places.items()
+        if place in (Place.OUTDOOR, Place.SEA_LEVEL, Place.STATION)
+    } - {"leak_{n}"}
+    assert public == {
+        "temperature", "humidity", "pressure_sea_level", "pressure_station", "wind_speed",
+        "wind_gust", "wind_dir", "wind_gust_dir", "solar_radiation", "illuminance", "uv",
+        "rain_rate", "pm1_0", "pm2_5", "pm10_0", "co2",
+    }  # fmt: skip
+    private = {
+        (kind, place): template
+        for kind, places in FIELDS_BY_PLACE.items()
+        for place, template in places.items()
+        if template not in public
+    }
+    assert private == {
+        (Kind.TEMPERATURE, Place.INDOOR): "indoor_temperature",
+        (Kind.TEMPERATURE, Place.ROOM): "temp_humidity_{n}_temperature",
+        (Kind.TEMPERATURE, Place.SOIL): "soil_{n}_temperature",
+        (Kind.TEMPERATURE, Place.PROBE): "probe_{n}_temperature",
+        (Kind.HUMIDITY, Place.INDOOR): "indoor_humidity",
+        (Kind.HUMIDITY, Place.ROOM): "temp_humidity_{n}_humidity",
+        (Kind.HUMIDITY, Place.SOIL): "soil_{n}_moisture_pct",
+        (Kind.PM2_5, Place.INDOOR): "pm25_{n}",
+        (Kind.PM2_5, Place.ROOM): "pm25_{n}",
+        (Kind.CO2, Place.INDOOR): "indoor_co2",
+        (Kind.SOIL_MOISTURE, Place.SOIL): "soil_{n}_moisture_pct",
+        (Kind.LEAK, Place.OUTDOOR): "leak_{n}",
+        (Kind.LEAK, Place.INDOOR): "leak_{n}",
+        (Kind.LEAK, Place.ROOM): "leak_{n}",
+    }
+    for places in FIELDS_BY_PLACE.values():
+        for template in places.values():
+            assert template.format(n=1) in contract.FIELDS
+    outdoor = {k: p[Place.OUTDOOR] for k, p in FIELDS_BY_PLACE.items() if Place.OUTDOOR in p}
+    assert outdoor == {
+        Kind.TEMPERATURE: "temperature", Kind.HUMIDITY: "humidity", Kind.WIND_SPEED: "wind_speed",
+        Kind.WIND_GUST: "wind_gust", Kind.WIND_DIR: "wind_dir", Kind.UV: "uv",
+        Kind.WIND_GUST_DIR: "wind_gust_dir", Kind.SOLAR: "solar_radiation",
+        Kind.ILLUMINANCE: "illuminance", Kind.RAIN_RATE: "rain_rate", Kind.PM1: "pm1_0",
+        Kind.PM2_5: "pm2_5", Kind.PM10: "pm10_0", Kind.CO2: "co2", Kind.LEAK: "leak_{n}",
+    }  # fmt: skip
+
+
+def test_nothing_is_sent_before_the_user_said_where():
+    proposal = propose([T, H, RAIN])
+    assert proposal.known == ()
+    assert [(p.entity, p.kind) for p in proposal.to_place] == [
+        (T, Kind.TEMPERATURE),
+        (H, Kind.HUMIDITY),
+    ]
+    assert not proposal.rain_is_sure
+    assert decide(proposal, {}).sources == ()
+
+
+def settle(places, stored=(), entities=None):
+    """``places``: ``{place: entities}``."""
+    everything = entities or [e for group in places.values() for e in group]
+    chosen = {e.id: place for place, group in places.items() for e in group}
+    return decide(propose(everything, stored=stored), chosen, stored=stored)
+
+
+def fields(decision):
+    return {source.entity: source.field for source in decision.sources}
 
 
 def test_places():
-    placed = [
-        *((e, Place.OUTDOOR) for e in on("garden", T, H, LUX)),
-        *((e, Place.INDOOR) for e in on("console", T, H, LUX)),
-        *((e, Place.ROOM) for e in on("bedroom", T, H)),
-        *((e, Place.ROOM) for e in on("cellar", H, T)),
-        *((e, Place.SOIL) for e in on("lawn", SOIL, T, LUX)),
-        *((e, Place.PROBE) for e in on("pool", T)),
-    ]
-    assigned = assign(placed, taken={})
-    assert fields(assigned) == {
+    decision = settle(
+        {
+            Place.OUTDOOR: on("garden", T, H, LUX),
+            Place.INDOOR: on("console", T, H, LUX),
+            Place.ROOM: [*on("bedroom", T, H), *on("cellar", H, T)],
+            Place.SOIL: on("lawn", SOIL, T, LUX),
+            Place.PROBE: on("pool", T),
+        }
+    )
+    assert fields(decision) == {
         "garden.temperature": "temperature",
         "garden.humidity": "humidity",
         "garden.light": "illuminance",
@@ -147,72 +239,216 @@ def test_places():
         "lawn.temperature": "soil_1_temperature",
         "pool.temperature": "probe_1_temperature",
     }
-    # The light in a room, or on a soil probe, is not the light outside.
-    assert [e.id for e in assigned.left_out] == ["console.light", "lawn.light"]
+    assert [e.id for e in decision.left_out] == ["console.light", "lawn.light"]
+    assert decision.conflicts == ()
 
 
-def test_channels_never_move():
-    """A chart follows a channel: adding a sensor must not renumber the others."""
-    taken = {
-        "temp_humidity_2_temperature": "bedroom",
-        "temp_humidity_1_humidity": "gone",
-        "temperature": "garden",
+def test_two_sensors_for_one_field_is_a_question():
+    """Not the first by name: that one may be the living room."""
+    garden, balcony = on("garden", T, H), on("balcony", T)
+    decision = settle({Place.OUTDOOR: [*garden, *balcony]})
+    assert decision.conflicts == (Conflict("temperature", (garden[0], balcony[0])),)
+    assert fields(decision) == {"garden.humidity": "humidity"}
+
+
+def gateway(key, **changes):
+    entity = replace(T, id=key, platform="ecowitt", unique_id=f"ABC-{key}", device_id="gateway")
+    return replace(entity, **changes)
+
+
+def test_a_field_the_gateway_gives_is_taken():
+    garden = on("garden", T)
+    decision = settle({Place.OUTDOOR: garden}, entities=[gateway("tempc"), *garden])
+    assert decision.conflicts == (Conflict("temperature", (garden[0],)),)
+    assert fields(decision) == {"tempc": "temperature"}
+
+
+def test_channels_of_the_gateway_are_not_shared():
+    room = on("room", T, H)
+    decision = settle({Place.ROOM: room}, entities=[gateway("temp1c"), *room])
+    assert fields(decision) == {
+        "temp1c": "temp_humidity_1_temperature",
+        "room.temperature": "temp_humidity_2_temperature",
+        "room.humidity": "temp_humidity_2_humidity",
     }
-    placed = [
-        *((e, Place.ROOM) for e in on("attic", T, H)),
-        *((e, Place.ROOM) for e in on("bedroom", H)),
-        *((e, Place.OUTDOOR) for e in on("balcony", T)),
+
+
+def test_the_setup_again_moves_nothing():
+    """A chart follows a channel."""
+    rooms = [*on("b", T, H), *on("c", T, H)]
+    garden = on("garden", T)
+    first = settle({Place.ROOM: rooms, Place.OUTDOOR: garden})
+    assert settle({Place.ROOM: rooms, Place.OUTDOOR: garden}, stored=first.sources) == first
+    # With a new room before them, and one removed.
+    now = [*on("a", T, H), *on("c", T, H)]
+    second = settle({Place.ROOM: now, Place.OUTDOOR: garden}, stored=first.sources)
+    assert fields(second) == {
+        "a.temperature": "temp_humidity_1_temperature",
+        "a.humidity": "temp_humidity_1_humidity",
+        "c.temperature": "temp_humidity_2_temperature",
+        "c.humidity": "temp_humidity_2_humidity",
+        "garden.temperature": "temperature",
+    }
+
+
+def test_a_sensor_added_to_a_device_joins_its_channel():
+    a, b = on("a", T, H), on("b", T, H)
+    stored = settle({Place.ROOM: [a[0], b[0]]}).sources
+    again = settle({Place.ROOM: [b[1], a[1], b[0], a[0]]}, stored=stored)
+    assert fields(again) == {
+        "a.temperature": "temp_humidity_1_temperature",
+        "a.humidity": "temp_humidity_1_humidity",
+        "b.temperature": "temp_humidity_2_temperature",
+        "b.humidity": "temp_humidity_2_humidity",
+    }
+
+
+def test_a_sensor_that_moves_leaves_its_channel():
+    a = on("a", T)
+    stored = settle({Place.ROOM: a}).sources
+    assert fields(settle({Place.OUTDOOR: a}, stored=stored)) == {"a.temperature": "temperature"}
+
+
+def test_a_gateway_does_not_take_a_stored_channel():
+    room = on("room", T)
+    stored = settle({Place.ROOM: room}).sources
+    entities = [gateway("temp1c"), *room]
+    proposal = propose(entities, stored=stored)
+    assert proposal.known == ()
+    assert [(n.entity.id, n.reason) for n in proposal.not_sent] == [
+        ("temp1c", Reason.ALREADY_GIVEN)
     ]
-    assigned = assign(placed, taken)
-    assert fields(assigned) == {
-        # Not channel 1, where another sensor's humidity is.
-        "attic.temperature": "temp_humidity_3_temperature",
-        "attic.humidity": "temp_humidity_3_humidity",
-        # Beside its own temperature.
-        "bedroom.humidity": "temp_humidity_2_humidity",
+    decision = settle({Place.ROOM: room}, stored=stored, entities=entities)
+    assert decision.sources == stored
+    # Once the room's sensor is gone, the channel is free.
+    assert [s.entity for s in propose([gateway("temp1c")], stored=stored).known] == ["temp1c"]
+
+
+def test_one_device_with_several_sensors_of_a_kind():
+    """Never the temperature of the attic with the humidity of the cellar."""
+
+    def named(name, entity):
+        return replace(entity, id=name, original_name=name)
+
+    entities = [
+        named("Attic temperature", T),
+        named("Cellar humidity", H),
+        named("Cellar temperature", T),
+        named("Barn humidity", H),
+    ]
+    assert fields(settle({Place.ROOM: entities})) == {
+        "Attic temperature": "temp_humidity_1_temperature",
+        "Cellar humidity": "temp_humidity_2_humidity",
+        "Cellar temperature": "temp_humidity_2_temperature",
+        "Barn humidity": "temp_humidity_3_humidity",
     }
-    assert [e.id for e in assigned.left_out] == ["balcony.temperature"]
+    probes = [named(f"Probe {i}", SOIL) for i in range(3)]
+    assert list(fields(settle({Place.SOIL: probes})).values()) == [
+        "soil_1_moisture_pct",
+        "soil_2_moisture_pct",
+        "soil_3_moisture_pct",
+    ]
 
 
-def test_one_device_with_several_probes():
-    probes = [replace(SOIL, id=f"p{i}") for i in range(3)]
-    assigned = assign([(p, Place.SOIL) for p in probes], taken={})
-    assert fields(assigned) == {f"p{i}": f"soil_{i + 1}_moisture_pct" for i in range(3)}
+def test_entities_without_a_device_share_nothing():
+    alone = [replace(T, device_id=None), replace(H, device_id=None)]
+    assert list(fields(settle({Place.ROOM: alone})).values()) == [
+        "temp_humidity_1_temperature",
+        "temp_humidity_2_humidity",
+    ]
 
 
 def test_more_sensors_than_channels():
     rooms = [e for i in range(10) for e in on(f"room{i}", T)]
-    assigned = assign([(e, Place.ROOM) for e in rooms], taken={})
-    assert len(assigned.sources) == 8
-    assert [e.device_id for e in assigned.left_out] == ["room8", "room9"]
+    decision = settle({Place.ROOM: rooms})
+    assert len(decision.sources) == 8
+    assert [e.device_id for e in decision.left_out] == ["room8", "room9"]
+    # Moisture has more channels than the temperature of the soil: 1 and 10 are not the same.
+    soil = [e for i in range(17) for e in on(f"s{i:02}", SOIL)]
+    decision = settle({Place.SOIL: soil})
+    assert [s.field for s in decision.sources] == [f"soil_{i}_moisture_pct" for i in range(1, 17)]
+    assert [e.device_id for e in decision.left_out] == ["s16"]
 
 
 def test_pressure_is_asked_for_by_itself():
     pressure = sensor("pressure", "atmospheric_pressure", "hPa")
-    assert fields(assign([(pressure, Place.SEA_LEVEL)], {})) == {"pressure": "pressure_sea_level"}
-    assert fields(assign([(pressure, Place.STATION)], {})) == {"pressure": "pressure_station"}
-    assert fields(assign([(pressure, Place.OUTDOOR)], {})) == {}
+    assert propose([pressure, WIND]).to_place[0].guess is None
+    assert fields(settle({Place.SEA_LEVEL: [pressure]})) == {"pressure": "pressure_sea_level"}
+    assert fields(settle({Place.STATION: [pressure]})) == {"pressure": "pressure_station"}
+    assert fields(settle({Place.OUTDOOR: [pressure]})) == {}
+
+
+def named(entity, **names):
+    return replace(entity, **names)
 
 
 @pytest.mark.parametrize(
-    ("entities", "names", "place"),
+    ("entities", "device", "guess"),
     [
-        ([T, H, sensor("wind", "wind_speed", "m/s")], "Station", Place.OUTDOOR),
+        ([T, WIND], "Station", Place.OUTDOOR),
+        # Ambient Weather: one device, inside and outside.
+        ([replace(T, original_name="Inside temperature"), WIND], "Station", Place.INDOOR),
+        ([replace(H, translation_key="humidity_indoor"), WIND], "Station", Place.INDOOR),
+        ([replace(T, original_name="Temperature 3"), WIND], "Station", Place.ROOM),
+        ([replace(T, original_name="Außentemperatur Garten")], "", Place.OUTDOOR),
         ([T, SOIL], "Flower", Place.SOIL),
-        ([T, H], "Outdoor sensor", Place.OUTDOOR),
-        ([T, H], "Capteur extérieur", Place.OUTDOOR),
-        ([T, H], "Living room indoor", Place.INDOOR),
-        ([T, H], "Bedroom", None),
-        ([T, H], "Outdoor probe near the indoor unit", None),
+        ([SOIL, WIND], "", Place.SOIL),
+        ([T], "Outdoor sensor", Place.OUTDOOR),
+        ([T], "Capteur extérieur", Place.OUTDOOR),
+        ([T], "Living room indoor", Place.INDOOR),
+        ([T], "Bedroom", None),
+        ([T], "Outdoor probe near the indoor unit", None),
+        ([WIND], "Indoor", Place.OUTDOOR),
+        # A presence sensor measures light too.
+        ([T, LUX], "Hall", None),
+        ([sensor("PM2.5", "pm25", "µg/m³"), WIND], "", Place.OUTDOOR),
+        # No field for the light of a room.
+        ([LUX], "Indoor", None),
     ],
 )
-def test_a_first_guess_of_the_place(entities, names, place):
-    """Only what the form shows first: the user decides."""
-    assert suggest_place(entities, names) == place
+def test_a_first_guess_of_the_place(entities, device, guess):
+    """Only what the form shows first."""
+    proposal = propose(entities, device_names={"device": device})
+    assert proposal.to_place[0].guess == guess
 
 
-RAIN = sensor("rain", "precipitation", "mm", "total_increasing")
-RATE = sensor("rate", "precipitation_intensity", "mm/h")
+def test_the_numbers_of_an_address_are_not_channels():
+    zigbee = replace(T, unique_id="00:15:8d:00:02:45:dc:53-1-1026")
+    (placeable,) = propose([zigbee], device_names={"device": "Outdoor"}).to_place
+    assert placeable.guess is Place.OUTDOOR
+
+
+def test_guesses_do_not_cross_devices():
+    proposal = propose([*on("a", T), *on("b", WIND), replace(T, device_id=None),
+                        replace(WIND, device_id=None)])  # fmt: skip
+    assert [p.guess for p in proposal.to_place] == [None, Place.OUTDOOR, None, Place.OUTDOOR]
+
+
+def test_an_ambient_station_as_guessed():
+    """The living room must not become the weather of the town."""
+    station = [
+        sensor(key, device_class, unit, original_name=name, translation_key=key)
+        for key, device_class, unit, name in (
+            ("inside_temperature", "temperature", "°F", "Inside temperature"),
+            ("humidity_indoor", "humidity", "%", "Humidity indoor"),
+            ("temperature", "temperature", "°F", "Temperature"),
+            ("humidity", "humidity", "%", "Humidity"),
+            ("wind_direction", "wind_direction", "°", "Wind direction"),
+            ("wind_gust_direction", "wind_direction", "°", "Wind gust direction"),
+            ("wind_speed", "wind_speed", "mph", "Wind speed"),
+        )
+    ]
+    proposal = propose(station)
+    decision = decide(proposal, {p.entity.id: p.guess for p in proposal.to_place})
+    assert fields(decision) == {
+        "inside_temperature": "indoor_temperature",
+        "humidity_indoor": "indoor_humidity",
+        "temperature": "temperature",
+        "humidity": "humidity",
+        "wind_direction": "wind_dir",
+        "wind_gust_direction": "wind_gust_dir",
+        "wind_speed": "wind_speed",
+    }
 
 
 def test_rain_of_an_unknown_gauge():
@@ -222,7 +458,30 @@ def test_rain_of_an_unknown_gauge():
     assert (rain.counter, rain.rate, rain.daily, rain.kind) == (RAIN, RATE, None, "unknown")
     assert [p.entity for p in proposal.to_place] == [T]
     with pytest.raises(ValueError, match="daily"):
-        rain_sources(rain)
+        decide(proposal, {}, rain)
+    for daily in (True, False):
+        assert decide(proposal, {}, rain, daily=daily).sources == (
+            Source("rain", "rain", daily=daily),
+            Source("rate", "rain_rate"),
+        )
+
+
+def test_the_longest_counter_first():
+    """After a time without Home Assistant, less is lost. Only the shortest needs a question."""
+    names = ("Daily rain", "Lifetime rain", "Weekly rain", "Monthly rain", "Yearly rain",
+             "Total precipitation today", "Rain")  # fmt: skip
+    rains = propose([replace(RAIN, id=n, original_name=n) for n in names]).rain
+    assert [(r.counter.id, r.daily) for r in rains] == [
+        ("Lifetime rain", False),
+        ("Yearly rain", False),
+        ("Monthly rain", False),
+        ("Weekly rain", False),
+        ("Daily rain", None),
+        ("Total precipitation today", None),
+        ("Rain", None),
+    ]
+    # What the gauge says of itself is not for the user to change.
+    assert decide(propose([]), {}, rains[0], daily=True).sources[0].daily is False
 
 
 @pytest.mark.parametrize(
@@ -235,29 +494,55 @@ def test_rain_of_an_unknown_gauge():
         replace(RAIN, state_class="total"),
         replace(RAIN, original_name="Rain last hour"),
         replace(RAIN, original_name="Rain last 24 h"),
+        replace(RAIN, original_name="Pluie dernière heure"),
+        replace(RAIN, original_name="Regen letzte Stunde"),
+        replace(RAIN, translation_key="rain_24h"),
         replace(RAIN, unique_id="gauge_rain_24h"),
         replace(RAIN, original_name="Rain yesterday"),
         replace(RAIN, unit="%"),
-        replace(RAIN, diagnostic=True),
     ],
 )
 def test_what_is_not_a_rain_counter_is_never_offered(entity):
+    """But it is said: the user has a gauge, and must know why it is not there."""
     proposal = propose([entity])
-    assert proposal.rain == ()
-    assert proposal.to_place == ()
+    assert (proposal.rain, proposal.to_place) == ((), ())
+    assert [(n.entity, n.reason) for n in proposal.not_sent] == [
+        (entity, Reason.RAIN_NOT_A_COUNTER)
+    ]
 
 
-def test_a_rate_without_a_counter():
-    (placeable,) = propose([RATE]).to_place
-    assert placeable.kind is Kind.RAIN_RATE
+def test_the_rate_of_the_right_gauge():
+    other_rate = replace(RATE, id="rate2")
+    assert [r.rate for r in propose([RAIN, *on("other", RATE)]).rain] == [None]
+    alone = [replace(RAIN, device_id=None), replace(RATE, device_id=None)]
+    assert [r.rate for r in propose(alone).rain] == [None]
+    # Two on one device: no telling which. The user can place one.
+    proposal = propose([RAIN, RATE, other_rate])
+    assert proposal.rain[0].rate is None
+    assert [p.entity for p in proposal.to_place] == [RATE, other_rate]
+    decision = decide(proposal, {"rate2": Place.OUTDOOR}, proposal.rain[0], daily=False)
+    assert [(s.entity, s.field) for s in decision.sources] == [
+        ("rain", "rain"),
+        ("rate2", "rain_rate"),
+    ]
 
 
-def test_known_units_only():
-    for entity in (T, H, RAIN, RATE, LUX, SOIL):
-        kind = kind_of(entity)
-        if kind:
-            template = next(iter(FIELDS_BY_PLACE[kind].values()))
-            assert accepts_unit(template.format(n=1), entity.unit)
+def test_two_rates_is_a_question():
+    far = on("far", RATE)[0]
+    proposal = propose([RAIN, RATE, far])
+    decision = decide(proposal, {far.id: Place.OUTDOOR}, proposal.rain[0], daily=False)
+    assert decision.conflicts == (Conflict("rain_rate", (far,)),)
+
+
+def test_a_decision_without_conflict_always_builds():
+    from zoneinfo import ZoneInfo
+
+    entities = [e for d in "abc" for e in on(d, T, H, SOIL, LUX, WIND, GUST, RAIN, RATE, LEAK)]
+    entities += [gateway(k) for k in ("tempc", "temp1c", "soilmoisture1")]
+    proposal = propose(entities)
+    for place in Place:
+        decision = decide(proposal, {e.id: place for e in entities}, proposal.rain[0], daily=True)
+        RecordBuilder(decision.sources, zone=ZoneInfo("UTC"))
 
 
 async def test_reading_the_registries(hass):
@@ -291,11 +576,16 @@ async def test_reading_the_registries(hass):
     add("binary_sensor", "leak", original_device_class="moisture")
     chosen = add("sensor", "chosen", original_device_class=None)
     registry.async_update_entity(chosen.entity_id, device_class="humidity", name="My humidity")
+    hass.states.async_set(chosen.entity_id, "unavailable", {})
+    override = add(
+        "sensor", "override", original_device_class="temperature", unit_of_measurement="%"
+    )
+    registry.async_update_entity(override.entity_id, device_class="humidity")
     add("sensor", "off", disabled_by=er.RegistryEntryDisabler.USER)
     add("switch", "plug")
     add("sensor", "elsewhere", device_id=other.id)
     found = {e.unique_id: e for e in entities_of_devices(hass, [device.id])}
-    assert set(found) == {"temp", "leak", "chosen"}
+    assert set(found) == {"temp", "leak", "chosen", "override"}
     assert found["temp"] == Entity(
         id=temperature.id,
         entity_id=temperature.entity_id,
@@ -315,3 +605,5 @@ async def test_reading_the_registries(hass):
     assert (found["leak"].domain, found["leak"].value) == ("binary_sensor", None)
     assert (found["chosen"].device_class, found["chosen"].name) == ("humidity", "My humidity")
     assert found["chosen"].original_name == "chosen"
+    assert found["chosen"].value is None
+    assert (found["override"].device_class, found["override"].unit) == ("humidity", "%")

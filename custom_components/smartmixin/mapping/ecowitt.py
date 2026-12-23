@@ -31,6 +31,15 @@ _METRIC_NAMES: Final = tuple(
         (r"lightning_mi", "lightning"),
     )
 )
+# The names whose entity exists in one unit system only.
+_METRIC_ONLY: Final = re.compile(
+    r"temp(?:in|\d+)?c|tf_(?:ch\d+|co2)c|barom(?:abs|rel)hpa|wind(?:speed|gust)kmh"
+    r"|\w+rainmm|rainratemm|\w+_piezomm|lightning"
+)
+_US_ONLY: Final = re.compile(
+    r"temp(?:in|\d+)?f|tf_(?:ch\d+|co2)|barom(?:abs|rel)in|wind(?:speed|gust)mph"
+    r"|\w+rainin|rainratein|[^s\W]\w*_piezo|lightning_mi"
+)
 
 _FIELDS: Final[dict[str, str]] = {
     "tempf": "temperature",
@@ -100,6 +109,12 @@ def key_of(entity: Entity) -> str:
     return entity.unique_id.rpartition("-")[2]
 
 
+def is_fed(key: str, *, metric: bool) -> bool:
+    """Whether the integration still updates the entity. It makes others when the user changes
+    Home Assistant's units, and the old ones stay, with the names we would find first."""
+    return not (_US_ONLY if metric else _METRIC_ONLY).fullmatch(key)
+
+
 def protocol_name(key: str) -> str:
     for pattern, name in _METRIC_NAMES:
         if match := pattern.fullmatch(key):
@@ -129,32 +144,36 @@ def _millimetres(entity: Entity | None) -> float | None:
         return None
 
 
-def _piezo_first(by_name: dict[str, Entity]) -> bool:
-    """Whether the piezo gauge is the real one of the two (the backend's ``is_piezo_primary``).
+def _piezo_first(by_name: dict[str, Entity]) -> bool | None:
+    """Whether the piezo gauge is the real one of the two; None when nothing says so yet.
 
-    A console without a bucket still sends one, at 0 or drifting by a few millimetres a year."""
+    The rule of the backend's Ecowitt uploads (``_gauge_hint``): a console without a bucket
+    still sends one, at 0 or drifting by a few millimetres a year."""
     bucket_year = _millimetres(by_name.get("yearlyrainin"))
     piezo_year = _millimetres(by_name.get("yrain_piezo"))
-    if bucket_year is None or not piezo_year:
-        return False
-    if bucket_year < 5:
-        return True
+    if bucket_year is None or piezo_year is None:
+        return None
     event = _millimetres(by_name.get("erain_piezo"))
-    is_broken = event is not None and event > piezo_year
-    return bucket_year < 20 and bucket_year < 0.1 * piezo_year and not is_broken
+    if piezo_year == 0 or (event is not None and event > piezo_year):
+        return False  # nothing in it, or broken
+    return bucket_year < 5 or (bucket_year < 20 and bucket_year < 0.1 * piezo_year)
 
 
-def rain_gauges(entities: Iterable[Entity]) -> list[Rain]:
-    """The gauges of one gateway, the likeliest first."""
+def rain_gauges(entities: Iterable[Entity]) -> tuple[list[Rain], bool]:
+    """The gauges of one gateway, and whether the first is the one to send."""
     by_name = {protocol_name(key_of(entity)): entity for entity in entities}
     gauges = []
     for kind, (rate, counters) in _GAUGES.items():
-        for name, period in counters.items():
-            if name in by_name:
-                gauges.append(
-                    Rain(by_name[name], by_name.get(rate), daily=period == "daily", kind=kind)
-                )
-                break
-    if len(gauges) == 2 and _piezo_first(by_name):
+        names = [name for name in counters if name in by_name]
+        if not names:
+            continue
+        # One without a value may be a leftover of an older firmware.
+        name = next((name for name in names if by_name[name].value is not None), names[0])
+        daily = counters[name] == "daily"
+        gauges.append(Rain(by_name[name], by_name.get(rate), daily=daily, kind=kind))
+    if len(gauges) < 2:
+        return gauges, True
+    piezo_first = _piezo_first(by_name)
+    if piezo_first:
         gauges.reverse()
-    return gauges
+    return gauges, piezo_first is not None

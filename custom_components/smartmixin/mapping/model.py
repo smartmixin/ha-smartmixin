@@ -18,6 +18,7 @@ class Kind(StrEnum):
     WIND_SPEED = "wind_speed"
     WIND_GUST = "wind_gust"
     WIND_DIR = "wind_dir"
+    WIND_GUST_DIR = "wind_gust_dir"
     SOLAR = "solar"
     ILLUMINANCE = "illuminance"
     UV = "uv"
@@ -33,13 +34,27 @@ class Kind(StrEnum):
 class Place(StrEnum):
     """Where it is, which only the user knows. A pressure has no place, but a kind."""
 
-    OUTDOOR = "outdoor"
+    OUTDOOR = "outdoor"  # public on SmartMixin; the others are not
     INDOOR = "indoor"  # beside the console: the station's own indoor sensor
     ROOM = "room"  # anywhere else: a numbered channel
     SOIL = "soil"
     PROBE = "probe"  # a pool, a freezer
     SEA_LEVEL = "sea_level"
     STATION = "station"
+
+
+class Reason(StrEnum):
+    """Why a sensor of the weather is not sent."""
+
+    # A rolling total (the last hour) or an amount per report: counted wrong, or twice.
+    RAIN_NOT_A_COUNTER = "rain_not_a_counter"
+    # An average, an extreme, a computed temperature.
+    NOT_A_MEASURE = "not_a_measure"
+    WRONG_UNIT = "wrong_unit"
+    # SmartMixin has nowhere to put it.
+    NO_FIELD = "no_field"
+    # Another gateway already gives it.
+    ALREADY_GIVEN = "already_given"
 
 
 @dataclass(frozen=True)
@@ -54,25 +69,43 @@ class Rain:
 
 @dataclass(frozen=True)
 class Placeable:
-    """A sensor to send once its place is known."""
+    """A sensor to send once its place is known. ``guess`` is what a form shows first."""
 
     entity: Entity
     kind: Kind
+    guess: Place | None
+
+
+@dataclass(frozen=True)
+class NotSent:
+    entity: Entity
+    reason: Reason
 
 
 @dataclass(frozen=True)
 class Proposal:
     # Certain: from a brand whose sensors have known names.
     known: tuple[Source, ...]
-    # The gauges found, the likeliest first. A station sends one.
+    # The gauges found. A station sends one: the first when ``rain_is_sure``, else ask.
     rain: tuple[Rain, ...]
+    rain_is_sure: bool
     to_place: tuple[Placeable, ...]
-    # Their field is taken, by another gateway.
-    left_out: tuple[Entity, ...]
+    not_sent: tuple[NotSent, ...]
 
 
 @dataclass(frozen=True)
-class Assigned:
+class Conflict:
+    """Several sensors for one field: the user has to choose."""
+
+    field: str
+    entities: tuple[Entity, ...]
+
+
+@dataclass(frozen=True)
+class Decision:
+    """What to store, once there is no conflict."""
+
     sources: tuple[Source, ...]
-    # Nothing to send there, or no channel left.
+    conflicts: tuple[Conflict, ...]
+    # Nothing to send at the place given, or no channel left.
     left_out: tuple[Entity, ...]
