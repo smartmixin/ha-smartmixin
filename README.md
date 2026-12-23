@@ -38,6 +38,10 @@ SmartMixin backend checkout:
 
 `tests/test_contract.py` fails until the copy, the generated module and the code agree.
 
+`custom_components/smartmixin/counters.py` counts rain and strikes with the server's own rules.
+`tests/fixtures/counter_vectors.json` holds what the server books on generated counters;
+`tools/record_counter_vectors.py` explains how to record it again when those rules change.
+
 ### Release
 
 1. In a pull request, set `version` in `custom_components/smartmixin/manifest.json`, and finish
