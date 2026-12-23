@@ -18,7 +18,7 @@ from homeassistant.util.unit_system import METRIC_SYSTEM, US_CUSTOMARY_SYSTEM
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smartmixin import contract
-from custom_components.smartmixin.builder import Observation, RecordBuilder
+from custom_components.smartmixin.builder import Observation, RecordBuilder, Source
 from custom_components.smartmixin.mapping import Reason, decide
 from custom_components.smartmixin.mapping import propose as propose_any
 from custom_components.smartmixin.mapping.ecowitt import (
@@ -237,6 +237,38 @@ async def test_after_a_change_of_units(hass, upload, propose, name):
         assert rain.counter.value is not None
         assert rain.rate.value is not None
     assert {n.reason for n in after.not_sent} <= {Reason.NO_FIELD}
+    # The setup again, with the former entities stored: what the user does to repair it.
+    stored = decide(before, {}, before.rain[0]).sources
+    repaired = propose(entities, stored=stored)
+    assert set(repaired.known) == set(after.known)
+    assert repaired.rain == after.rain
+
+
+async def test_between_a_change_of_units_and_the_restart(hass, upload, propose):
+    """The integration goes on with its former entities until then."""
+    entities = await upload("gw2000a_2")
+    before = propose(entities)
+    metric = hass.config.units is METRIC_SYSTEM
+    hass.config.units = US_CUSTOMARY_SYSTEM if metric else METRIC_SYSTEM
+    assert propose(entities) == before
+
+
+async def test_the_counter_stays_while_the_gateway_is_silent(upload, propose):
+    """Not another one, that the gateway may never have sent."""
+    entities = await upload("gw1100b")
+    counters = {protocol_name(key_of(e)): e for e in entities if rain_counter_of(key_of(e))}
+    stored = [Source(counters["yearlyrainin"].id, "rain")]
+    silent = [replace(e, value=None) for e in entities]
+    for now in (entities, silent):
+        proposal = propose(now, stored=stored)
+        assert proposal.rain[0].counter.id == counters["yearlyrainin"].id
+        assert proposal.stored_rain == proposal.rain[0]
+    # Without a choice before, and nothing heard: a question.
+    assert not propose(silent).rain_is_sure
+    assert propose(entities).rain_is_sure
+    # The stored one says nothing any more, others do.
+    changed = [replace(e, value=None) if e.id == stored[0].entity else e for e in entities]
+    assert propose(changed, stored=stored).rain[0].counter == counters["totalrainin"]
 
 
 async def test_what_smartmixin_does_not_store_is_said(upload, propose):

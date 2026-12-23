@@ -6,16 +6,14 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import defaultdict
-from collections.abc import Hashable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Final
 
 from homeassistant.const import Platform
 
-from .. import contract
-from ..builder import Source
 from ..convert import accepts_unit
 from .entities import Entity
-from .model import Conflict, Decision, Kind, NotSent, Place, Placeable, Rain, Reason
+from .model import Kind, NotSent, Place, Placeable, Rain, Reason
 
 # A sensor whose kind is not listed at its place is not sent: the light in a room is not the
 # light outside.
@@ -57,7 +55,7 @@ FIELDS_BY_PLACE: Final[dict[Kind, dict[Place, str]]] = {
     Kind.SOIL_MOISTURE: {Place.SOIL: "soil_{n}_moisture_pct"},
     Kind.LEAK: dict.fromkeys((Place.OUTDOOR, Place.INDOOR, Place.ROOM), "leak_{n}"),
 }
-# What only an outdoor station has. Not the light: a presence sensor has it too.
+# What only an outdoor station has. Not the light or the UV: a motion sensor has them too.
 _OUTDOOR_KINDS: Final = frozenset(
     {
         Kind.WIND_SPEED,
@@ -65,7 +63,6 @@ _OUTDOOR_KINDS: Final = frozenset(
         Kind.WIND_DIR,
         Kind.WIND_GUST_DIR,
         Kind.SOLAR,
-        Kind.UV,
         Kind.RAIN_RATE,
     }
 )
@@ -101,8 +98,8 @@ _NOT_A_MEASURE: Final = _words(
     r"|avg|average|mean(?! sea)|moyenne?|durchschnitt|max|maximum|min|minimum|highest|lowest"
     r"|high|low|normal|yesterday|hier|gestern|forecast|prevision|vorhersage|trend"
     # Computed, or wished for.
-    r"|dew ?point|(?:point de )?rosee|taupunkt|feels|ressentie?|gefuhlte|real ?feel|heat ?index"
-    r"|(?:wind ?)?chill|humidex|apparent|wet ?bulb|vpd|vapou?r|lull|target|setpoint"
+    r"|dew ?point|(?:point de )?rosee|taupunkt|feels|feeling|ressentie?|gefuhlte|real ?feel"
+    r"|heat ?index|(?:wind ?)?chill|humidex|apparent|wet ?bulb|vpd|vapou?r|lull|target|setpoint"
 )
 _GUST: Final = _words(r"gusts?|windgust|windgustdir|rafales?|(?:wind)?boen?|racha")
 _WIND: Final = _words(r"wind|winddir|vent")
@@ -112,9 +109,14 @@ _OUTDOOR: Final = _words(
     r"|aussen|garten"
 )
 _INDOOR: Final = _words(r"indoors?|inside|interior|interieure?|innen|drinnen")
-_NUMBERED: Final = _words(r"(?:ch(?:annel)?|canal|kanal)? ?\d")
+_SOIL: Final = _words(r"soil|ground|sol|boden|erde|suelo")
+_NUMBERED: Final = _words(r"[a-z]*\d+")
+# Names of what is measured that hold a digit.
+_FORMULAS: Final = _words(r"pm ?(?:1|2 5|25|4|10)|co ?2")
 _MEASURED: Final = _words(
-    r"temperature?|temperatur|temp|humidity|humidite|(?:luft)?feuchtigkeit|hum|sensor|capteur"
+    r"(?:air|relative|rel) ?|temperature?|temperatura|temp|humidity|humidite|humedad|hum"
+    r"|(?:luft)?feuchtigkeit|(?:boden)?feuchte|moisture|humidite|uv|index|light|illuminance"
+    r"|luminosity|brightness|lux|carbon dioxide|sensor|capteur"
 )
 _TODAY: Final = _words(r"today|daily|day|jour|jours|aujourd|heute|tag")
 # Counters by how long they run, the longest first.
@@ -211,25 +213,30 @@ def rain_gauges(entities: Iterable[Entity]) -> list[Rain]:
 def guess_place(
     entity: Entity, kind: Kind, siblings: Iterable[Kind], device_name: str = ""
 ) -> Place | None:
-    """What the form shows first. The sensor's own words count more than its device: a station's
-    indoor sensor is part of a device that also measures the wind."""
-    if kind in _OUTDOOR_KINDS:
-        return Place.OUTDOOR
+    """What the form shows first. The rest of the device, and its name, only count for a sensor
+    whose own name says nothing: ``Console temperature`` is part of a device that also measures
+    the wind, and one click would make it public."""
     if kind is Kind.PRESSURE:
         return None
     if kind is Kind.SOIL_MOISTURE:
         return Place.SOIL
-    own, siblings = _text_of(entity).replace("pm2 5", "pm25"), set(siblings)
+    if kind in _OUTDOOR_KINDS:
+        return Place.OUTDOOR
+    own = f"{_plain(entity.original_name or '')} {_plain(entity.translation_key or '')}"
+    own = _FORMULAS.sub(" ", own)
+    siblings = set(siblings)
     place = _place_in(own)
-    if place is None and not _NUMBERED.search(own):
+    if _SOIL.search(own):
+        place = Place.SOIL
+    elif place is None and _NUMBERED.search(own):
+        place = Place.ROOM
+    elif place is None and not _MEASURED.sub("", own).strip():
         if Kind.SOIL_MOISTURE in siblings:
             place = Place.SOIL
         elif siblings & _OUTDOOR_KINDS:
             place = Place.OUTDOOR
         else:
             place = _place_in(_plain(device_name))
-    elif place is None:
-        place = Place.ROOM
     return place if place in FIELDS_BY_PLACE[kind] else None
 
 
@@ -240,9 +247,17 @@ def _place_in(text: str) -> Place | None:
     return Place.OUTDOOR if outdoor else Place.INDOOR
 
 
+def _stored_place(kind: Kind, field: str | None) -> Place | None:
+    for place, template in FIELDS_BY_PLACE[kind].items():
+        if field is not None and (field == template or channel_in(template, field) is not None):
+            return place
+    return None
+
+
 def to_place(
-    entities: Sequence[Entity], device_names: Mapping[str, str]
+    entities: Sequence[Entity], device_names: Mapping[str, str], stored: Mapping[str, str]
 ) -> tuple[list[Placeable], list[NotSent]]:
+    """``stored``: the fields of a former choice, by entity id."""
     kinds = {entity.id: read(entity) for entity in entities}
     placeable: list[Placeable] = []
     not_sent: list[NotSent] = []
@@ -260,88 +275,17 @@ def to_place(
             ]
             name = device_names.get(entity.device_id or "", "")
             guess = guess_place(entity, kind, siblings, name)
-            placeable.append(Placeable(entity, kind, guess))
+            former = _stored_place(kind, stored.get(entity.id))
+            placeable.append(Placeable(entity, kind, stored=former, guess=guess))
     return placeable, not_sent
 
 
-def assign(
-    placed: Sequence[tuple[Placeable, Place]], held: Mapping[str, str], stored: Mapping[str, str]
-) -> Decision:
-    """A field for each sensor. ``held``: fields given for certain, and ``stored``: those of a
-    former choice, both with their entity. What is stored stays: a chart follows a channel."""
-    fields: dict[str, Entity] = {}
-    claims: dict[str, list[Entity]] = defaultdict(list)
-    channels: dict[Hashable, int] = {}
-    left_out: list[Entity] = []
-    to_number: list[tuple[Entity, str]] = []
-    stored_field = {entity: field for field, entity in stored.items() if field not in held}
-    for item, place in placed:
-        entity, template = item.entity, FIELDS_BY_PLACE[item.kind].get(place)
-        if template is None:
-            left_out.append(entity)
-        elif "{n}" not in template:
-            claims[template].append(entity)
-        elif (n := _channel_in(template, stored_field.get(entity.id))) is not None:
-            fields[template.format(n=n)] = entity
-            channels.setdefault(_group(entity, template, placed), n)
-        else:
-            to_number.append((entity, template))
-    for entity, template in to_number:
-        group = _group(entity, template, placed)
-        n = channels.get(group)
-        if n is None or template.format(n=n) in fields or template.format(n=n) in held:
-            n = _empty_channel(template, {*fields, *held})
-        if n is None or template.format(n=n) not in contract.FIELDS:
-            left_out.append(entity)
-            continue
-        channels.setdefault(group, n)
-        fields[template.format(n=n)] = entity
-    conflicts = []
-    for field, entities in claims.items():
-        if len(entities) > 1 or field in held:
-            conflicts.append(Conflict(field, tuple(entities)))
-        else:
-            fields[field] = entities[0]
-    return Decision(
-        tuple(Source(entity.id, field) for field, entity in fields.items()),
-        tuple(conflicts),
-        tuple(left_out),
-    )
-
-
-def _channel_in(template: str, field: str | None) -> int | None:
-    """The channel of a stored field, when it is of the same family."""
+def channel_in(template: str, field: str | None) -> int | None:
+    """The channel of a field, when it is one of the template's."""
     match = re.fullmatch(re.escape(template).replace(r"\{n\}", r"(\d+)"), field or "")
-    return int(match.group(1)) if match else None
+    return int(match.group(1)) if match and match.groups() else None
 
 
-def _group(entity: Entity, template: str, placed: Sequence[tuple[Placeable, Place]]) -> Hashable:
-    """Sensors that share a channel: the temperature and the humidity of one device. When it
-    has several of a kind, those with the same name but for what they measure."""
-    family = template.partition("{n}")[0]
-    if entity.device_id is None:
-        return family, entity.id
-    same_field = [
-        item
-        for item, place in placed
-        if item.entity.device_id == entity.device_id
-        and (other := FIELDS_BY_PLACE[item.kind].get(place)) is not None
-        and other.partition("{n}")[0] == family
-    ]
-    kinds = [item.kind for item in same_field]
-    if len(kinds) == len(set(kinds)):
-        return family, entity.device_id
-    name = " ".join(_MEASURED.sub("", _plain(entity.original_name or "")).split())
-    return family, entity.device_id, name or entity.id
-
-
-def _empty_channel(template: str, used: Iterable[str]) -> int | None:
-    """The first channel nobody uses, for any of its fields."""
-    prefix = re.escape(template.partition("{n}")[0])
-    busy = {int(m.group(1)) for field in used if (m := re.match(rf"{prefix}(\d+)(?:_|$)", field))}
-    n = 1
-    while template.format(n=n) in contract.FIELDS:
-        if n not in busy:
-            return n
-        n += 1
-    return None
+def name_without_measure(entity: Entity) -> str:
+    """``Cellar`` for ``Cellar temperature`` and for ``Cellar humidity``."""
+    return " ".join(_MEASURED.sub("", _plain(entity.original_name or "")).split())

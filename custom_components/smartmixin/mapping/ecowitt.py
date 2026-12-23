@@ -110,9 +110,20 @@ def key_of(entity: Entity) -> str:
 
 
 def is_fed(key: str, *, metric: bool) -> bool:
-    """Whether the integration still updates the entity. It makes others when the user changes
-    Home Assistant's units, and the old ones stay, with the names we would find first."""
+    """Whether the integration makes this entity in this unit system."""
     return not (_US_ONLY if metric else _METRIC_ONLY).fullmatch(key)
+
+
+def live(entities: Iterable[Entity], *, metric: bool) -> list[Entity]:
+    """One entity for each sensor of a gateway. After a change of Home Assistant's units, the
+    integration makes new ones when it starts again; the former stay, and never change again."""
+    by_name: dict[str, list[Entity]] = {}
+    for entity in entities:
+        by_name.setdefault(protocol_name(key_of(entity)), []).append(entity)
+    return [
+        max(twins, key=lambda e: (e.value is not None, is_fed(key_of(e), metric=metric)))
+        for twins in by_name.values()
+    ]
 
 
 def protocol_name(key: str) -> str:
@@ -159,21 +170,26 @@ def _piezo_first(by_name: dict[str, Entity]) -> bool | None:
     return bucket_year < 5 or (bucket_year < 20 and bucket_year < 0.1 * piezo_year)
 
 
-def rain_gauges(entities: Iterable[Entity]) -> tuple[list[Rain], bool]:
-    """The gauges of one gateway, and whether the first is the one to send."""
+def rain_gauges(entities: Iterable[Entity], stored: str | None) -> tuple[list[Rain], bool]:
+    """The gauges of one gateway, and whether the first is the one to send. ``stored``: the
+    counter chosen before, which stays as long as it says something."""
     by_name = {protocol_name(key_of(entity)): entity for entity in entities}
     gauges = []
+    is_sure = True
     for kind, (rate, counters) in _GAUGES.items():
         names = [name for name in counters if name in by_name]
         if not names:
             continue
         # One without a value may be a leftover of an older firmware.
-        name = next((name for name in names if by_name[name].value is not None), names[0])
+        heard = [name for name in names if by_name[name].value is not None]
+        former = [name for name in heard or names if by_name[name].id == stored]
+        name = (former or heard or names)[0]
+        is_sure = is_sure and bool(former or heard or len(names) == 1)
         daily = counters[name] == "daily"
         gauges.append(Rain(by_name[name], by_name.get(rate), daily=daily, kind=kind))
     if len(gauges) < 2:
-        return gauges, True
+        return gauges, is_sure
     piezo_first = _piezo_first(by_name)
     if piezo_first:
         gauges.reverse()
-    return gauges, piezo_first is not None
+    return gauges, is_sure and piezo_first is not None

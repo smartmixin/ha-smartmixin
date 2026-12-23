@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import random
 from dataclasses import replace
+from zoneinfo import ZoneInfo
 
 import pytest
 from homeassistant.helpers import device_registry as dr
@@ -100,6 +102,7 @@ def on(device, *entities):
                 "apparent_temperature", "wet_bulb", "realfeel", "temperature_max", "min_temp",
                 "temperature_forecast", "temperature_24h", "last_hour", "hourly_temperature",
                 "highest", "lowest", "high_temperature", "normal_low", "trend", "target",
+                "temperature_feeling",
                 "Taupunkt", "Point de rosée", "Température ressentie", "Gefühlte Temperatur",
             )
         ),
@@ -204,11 +207,11 @@ def test_nothing_is_sent_before_the_user_said_where():
     assert decide(proposal, {}).sources == ()
 
 
-def settle(places, stored=(), entities=None):
+def settle(places, stored=(), entities=None, chosen=None):
     """``places``: ``{place: entities}``."""
     everything = entities or [e for group in places.values() for e in group]
-    chosen = {e.id: place for place, group in places.items() for e in group}
-    return decide(propose(everything, stored=stored), chosen, stored=stored)
+    placed = {e.id: place for place, group in places.items() for e in group}
+    return decide(propose(everything, stored=stored), placed, stored=stored, chosen=chosen or {})
 
 
 def fields(decision):
@@ -256,11 +259,28 @@ def gateway(key, **changes):
     return replace(entity, **changes)
 
 
-def test_a_field_the_gateway_gives_is_taken():
-    garden = on("garden", T)
-    decision = settle({Place.OUTDOOR: garden}, entities=[gateway("tempc"), *garden])
-    assert decision.conflicts == (Conflict("temperature", (garden[0],)),)
-    assert fields(decision) == {"tempc": "temperature"}
+def test_the_answer_settles_a_conflict():
+    garden, balcony = on("garden", T)[0], on("balcony", T)[0]
+    decision = settle({Place.OUTDOOR: [garden, balcony]}, chosen={"temperature": balcony.id})
+    assert decision.conflicts == ()
+    assert fields(decision) == {balcony.id: "temperature"}
+    assert decision.left_out == (garden,)
+
+
+def test_a_gateway_and_another_sensor_outdoors():
+    """A better thermometer than the gateway's, perhaps: a question too."""
+    garden, ecowitt = on("garden", T)[0], gateway("tempc")
+    everything = {"entities": [ecowitt, garden]}
+    decision = settle({Place.OUTDOOR: [garden]}, **everything)
+    assert decision.conflicts == (Conflict("temperature", (ecowitt, garden)),)
+    assert decision.sources == ()
+    for winner, loser in ((garden, ecowitt), (ecowitt, garden)):
+        settled = settle({Place.OUTDOOR: [garden]}, chosen={"temperature": winner.id}, **everything)
+        assert fields(settled) == {winner.id: "temperature"}
+        assert settled.left_out == (loser,)
+    # An answer that no longer makes sense is asked again.
+    again = settle({Place.OUTDOOR: [garden]}, chosen={"temperature": "gone"}, **everything)
+    assert again.conflicts == decision.conflicts
 
 
 def test_channels_of_the_gateway_are_not_shared():
@@ -312,16 +332,53 @@ def test_a_sensor_that_moves_leaves_its_channel():
 def test_a_gateway_does_not_take_a_stored_channel():
     room = on("room", T)
     stored = settle({Place.ROOM: room}).sources
-    entities = [gateway("temp1c"), *room]
-    proposal = propose(entities, stored=stored)
-    assert proposal.known == ()
-    assert [(n.entity.id, n.reason) for n in proposal.not_sent] == [
-        ("temp1c", Reason.ALREADY_GIVEN)
-    ]
+    ecowitt = gateway("temp1c")
+    entities = [ecowitt, *room]
     decision = settle({Place.ROOM: room}, stored=stored, entities=entities)
     assert decision.sources == stored
-    # Once the room's sensor is gone, the channel is free.
-    assert [s.entity for s in propose([gateway("temp1c")], stored=stored).known] == ["temp1c"]
+    assert decision.left_out == (ecowitt,)
+
+
+@pytest.mark.parametrize("place", [None, Place.OUTDOOR, Place.PROBE])
+def test_a_channel_goes_to_the_gateway_once_free(place):
+    """At once, not the next time."""
+    room = on("room", T)
+    stored = settle({Place.ROOM: room}).sources
+    decision = settle(
+        {place: room} if place else {}, stored=stored, entities=[gateway("temp1c"), *room]
+    )
+    assert fields(decision)["temp1c"] == "temp_humidity_1_temperature"
+
+
+def test_a_stored_sensor_that_can_no_longer_be_read_holds_nothing():
+    stored = [
+        Source("garden.temperature", "temperature"),
+        Source("x", "temp_humidity_1_temperature"),
+    ]
+    entities = [
+        gateway("tempc"),
+        gateway("temp1c"),
+        replace(on("garden", T)[0], original_name="Dew point"),
+        replace(T, id="x", unit="%"),
+    ]
+    assert fields(settle({}, stored=stored, entities=entities)) == {
+        "tempc": "temperature",
+        "temp1c": "temp_humidity_1_temperature",
+    }
+
+
+def test_the_form_shows_the_former_answers():
+    """Not the guess again: one click would make public what the user had corrected."""
+    entities = [T, WIND, replace(H, original_name="Moisture"), RAIN]
+    placed = {T.id: Place.ROOM, WIND.id: Place.OUTDOOR, H.id: Place.SOIL}
+    first = propose(entities)
+    assert (first.to_place[0].stored, first.to_place[0].guess) == (None, Place.OUTDOOR)
+    assert first.stored_rain is None
+    decision = decide(first, placed, first.rain[0], daily=True)
+    again = propose(entities, stored=decision.sources)
+    assert {p.entity.id: p.stored for p in again.to_place} == placed
+    assert again.stored_rain == replace(first.rain[0], daily=True)
+    assert decide(again, placed, again.stored_rain, stored=decision.sources) == decision
 
 
 def test_one_device_with_several_sensors_of_a_kind():
@@ -350,12 +407,77 @@ def test_one_device_with_several_sensors_of_a_kind():
     ]
 
 
+def test_one_of_several_sensors_placed_elsewhere():
+    """The attic's temperature and the cellar's humidity do not become one room for that."""
+    attic, cellar_t, cellar_h = (
+        replace(T, id="a", original_name="Attic temperature"),
+        replace(T, id="b", original_name="Cellar temperature"),
+        replace(H, id="c", original_name="Cellar humidity"),
+    )
+    for others in ({}, {Place.PROBE: [cellar_t]}):
+        decision = settle(
+            {Place.ROOM: [attic, cellar_h], **others}, entities=[attic, cellar_t, cellar_h]
+        )
+        assert fields(decision)["a"] == "temp_humidity_1_temperature"
+        assert fields(decision)["c"] == "temp_humidity_2_humidity"
+
+
+def test_soil_probes_of_one_device_by_their_numbers():
+    entities = [
+        replace(e, id=f"{name} {i}", original_name=f"Soil {name} {i}")
+        for i in (1, 2)
+        for name, e in (("temperature", T), ("moisture", SOIL))
+    ]
+    assert fields(settle({Place.SOIL: entities})) == {
+        "temperature 1": "soil_1_temperature",
+        "moisture 1": "soil_1_moisture_pct",
+        "temperature 2": "soil_2_temperature",
+        "moisture 2": "soil_2_moisture_pct",
+    }
+
+
+def test_leaks_have_a_channel_each():
+    leaks = [*on("a", LEAK), *on("b", LEAK)]
+    assert list(fields(settle({Place.INDOOR: leaks})).values()) == ["leak_1", "leak_2"]
+
+
 def test_entities_without_a_device_share_nothing():
     alone = [replace(T, device_id=None), replace(H, device_id=None)]
     assert list(fields(settle({Place.ROOM: alone})).values()) == [
         "temp_humidity_1_temperature",
         "temp_humidity_2_humidity",
     ]
+
+
+def test_two_sensors_stored_on_one_channel():
+    """An entry edited by hand: they are parted, and nothing breaks."""
+    a, b = on("a", T)[0], on("b", T)[0]
+    stored = [Source(e.id, "temp_humidity_1_temperature") for e in (a, b)]
+    assert fields(settle({Place.ROOM: [a, b]}, stored=stored)) == {
+        a.id: "temp_humidity_1_temperature",
+        b.id: "temp_humidity_2_temperature",
+    }
+
+
+@pytest.mark.parametrize(
+    ("celsius", "fahrenheit", "metric", "live"),
+    [
+        ("20", None, True, "tempc"),
+        (None, "68", False, "tempf"),
+        # Units changed, Home Assistant not started again: the former still speaks.
+        ("20", None, False, "tempc"),
+        (None, "68", True, "tempf"),
+        # Neither: the one that will.
+        (None, None, True, "tempc"),
+        (None, None, False, "tempf"),
+        ("20", "68", True, "tempc"),
+        ("20", "68", False, "tempf"),
+    ],
+)
+def test_the_live_one_of_two_twins(celsius, fahrenheit, metric, live):
+    twins = [gateway("tempc", value=celsius), gateway("tempf", value=fahrenheit, unit="°F")]
+    for entities in (twins, twins[::-1]):
+        assert [s.entity for s in propose_any(entities, metric=metric).known] == [live]
 
 
 def test_more_sensors_than_channels():
@@ -393,6 +515,28 @@ def named(entity, **names):
         ([replace(T, original_name="Außentemperatur Garten")], "", Place.OUTDOOR),
         ([T, SOIL], "Flower", Place.SOIL),
         ([SOIL, WIND], "", Place.SOIL),
+        ([replace(T, original_name="Soil temperature 10"), WIND], "", Place.SOIL),
+        ([replace(H, translation_key="soil_humidity_1"), WIND], "", Place.SOIL),
+        ([replace(T, original_name="Temperature 10"), WIND], "", Place.ROOM),
+        ([replace(T, original_name="Temp1"), WIND], "", Place.ROOM),
+        ([replace(T, original_name=None), WIND], "", Place.OUTDOOR),
+        ([replace(T, original_name="Air temperature"), WIND], "", Place.OUTDOOR),
+        # Words we do not know: no guess, whatever else the device measures.
+        *(
+            ([replace(T, original_name=name), WIND], "Outdoor station", None)
+            for name in (
+                "Console temperature",
+                "Living room temperature",
+                "inTemp",
+                "in_temp",
+                "Temperature A",
+            )
+        ),
+        # A motion sensor in a bathroom measures UV and light.
+        ([T, sensor("uv", None, "UV index"), LUX], "MultiSensor 6", None),
+        ([sensor("uv", None, "UV index"), WIND], "", Place.OUTDOOR),
+        ([sensor("CO2", "carbon_dioxide", "ppm"), WIND], "", Place.OUTDOOR),
+        ([sensor("PM 2.5", "pm25", "µg/m³"), WIND], "", Place.OUTDOOR),
         ([T], "Outdoor sensor", Place.OUTDOOR),
         ([T], "Capteur extérieur", Place.OUTDOOR),
         ([T], "Living room indoor", Place.INDOOR),
@@ -470,7 +614,8 @@ def test_the_longest_counter_first():
     """After a time without Home Assistant, less is lost. Only the shortest needs a question."""
     names = ("Daily rain", "Lifetime rain", "Weekly rain", "Monthly rain", "Yearly rain",
              "Total precipitation today", "Rain")  # fmt: skip
-    rains = propose([replace(RAIN, id=n, original_name=n) for n in names]).rain
+    proposal = propose([replace(RAIN, id=n, original_name=n) for n in names])
+    rains = proposal.rain
     assert [(r.counter.id, r.daily) for r in rains] == [
         ("Lifetime rain", False),
         ("Yearly rain", False),
@@ -481,7 +626,7 @@ def test_the_longest_counter_first():
         ("Rain", None),
     ]
     # What the gauge says of itself is not for the user to change.
-    assert decide(propose([]), {}, rains[0], daily=True).sources[0].daily is False
+    assert decide(proposal, {}, rains[0], daily=True).sources[0].daily is False
 
 
 @pytest.mark.parametrize(
@@ -531,18 +676,45 @@ def test_two_rates_is_a_question():
     far = on("far", RATE)[0]
     proposal = propose([RAIN, RATE, far])
     decision = decide(proposal, {far.id: Place.OUTDOOR}, proposal.rain[0], daily=False)
-    assert decision.conflicts == (Conflict("rain_rate", (far,)),)
+    assert decision.conflicts == (Conflict("rain_rate", (RATE, far)),)
 
 
-def test_a_decision_without_conflict_always_builds():
-    from zoneinfo import ZoneInfo
-
-    entities = [e for d in "abc" for e in on(d, T, H, SOIL, LUX, WIND, GUST, RAIN, RATE, LEAK)]
-    entities += [gateway(k) for k in ("tempc", "temp1c", "soilmoisture1")]
-    proposal = propose(entities)
-    for place in Place:
-        decision = decide(proposal, {e.id: place for e in entities}, proposal.rain[0], daily=True)
-        RecordBuilder(decision.sources, zone=ZoneInfo("UTC"))
+def test_random_setups_again_and_again():
+    """Whatever the answers: no private sensor in a public field, nothing lost, something that
+    can be sent, and the same again with the same answers."""
+    rng = random.Random(6)
+    zone = ZoneInfo("UTC")
+    public = {t for p in FIELDS_BY_PLACE.values() if (t := p.get(Place.OUTDOOR)) and "{n}" not in t}
+    kinds = (T, H, SOIL, LUX, WIND, GUST, RAIN, RATE, LEAK)
+    keys = ("tempc", "tempf", "tempinc", "temp1c", "temp2c", "humidity1", "soilmoisture1")
+    everything = [e for d in "abcd" for e in on(d, *kinds)] + [gateway(k) for k in keys]
+    everything += [
+        replace(e, id=f"a2.{e.id}", device_id="a", original_name=f"Two {e.id}") for e in (T, H)
+    ]
+    for _ in range(100):
+        stored = ()
+        for _ in range(3):
+            entities = rng.sample(everything, rng.randint(1, len(everything)))
+            proposal = propose(entities, stored=stored)
+            to_place = [p.entity.id for p in proposal.to_place if rng.random() < 0.8]
+            places = {entity: rng.choice(list(Place)) for entity in to_place}
+            rain = rng.choice((None, *proposal.rain))
+            chosen: dict[str, str] = {}
+            while True:
+                decision = decide(proposal, places, rain, daily=True, stored=stored, chosen=chosen)
+                if not decision.conflicts:
+                    break
+                chosen |= {c.field: rng.choice(c.entities).id for c in decision.conflicts}
+            RecordBuilder(decision.sources, zone=zone)
+            for source in decision.sources:
+                if source.field in public - {"rain_rate"} and source.entity in places:
+                    assert places[source.entity] is Place.OUTDOOR
+            done = {s.entity for s in decision.sources} | {e.id for e in decision.left_out}
+            assert places.keys() | {s.entity for s in proposal.known} <= done
+            stored = decision.sources
+            proposal = propose(entities, stored=stored)
+            again = decide(proposal, places, rain, daily=True, stored=stored, chosen=chosen)
+            assert set(again.sources) == set(stored)
 
 
 async def test_reading_the_registries(hass):

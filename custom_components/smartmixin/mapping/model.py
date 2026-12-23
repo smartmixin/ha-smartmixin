@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -53,7 +54,7 @@ class Reason(StrEnum):
     WRONG_UNIT = "wrong_unit"
     # SmartMixin has nowhere to put it.
     NO_FIELD = "no_field"
-    # Another gateway already gives it.
+    # Another sensor already gives it.
     ALREADY_GIVEN = "already_given"
 
 
@@ -69,10 +70,12 @@ class Rain:
 
 @dataclass(frozen=True)
 class Placeable:
-    """A sensor to send once its place is known. ``guess`` is what a form shows first."""
+    """A sensor to send once its place is known."""
 
     entity: Entity
     kind: Kind
+    # What a form shows first: the former answer, else a guess, else nothing.
+    stored: Place | None
     guess: Place | None
 
 
@@ -89,8 +92,12 @@ class Proposal:
     # The gauges found. A station sends one: the first when ``rain_is_sure``, else ask.
     rain: tuple[Rain, ...]
     rain_is_sure: bool
+    # The former choice, with the answer given then.
+    stored_rain: Rain | None
     to_place: tuple[Placeable, ...]
     not_sent: tuple[NotSent, ...]
+    # All those the proposal is about, by id.
+    entities: Mapping[str, Entity]
 
 
 @dataclass(frozen=True)
@@ -107,5 +114,5 @@ class Decision:
 
     sources: tuple[Source, ...]
     conflicts: tuple[Conflict, ...]
-    # Nothing to send at the place given, or no channel left.
+    # Nothing to send at the place given, no channel left, or another sensor chosen.
     left_out: tuple[Entity, ...]
