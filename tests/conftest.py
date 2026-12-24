@@ -7,6 +7,8 @@ from typing import Any
 
 import pytest
 
+pytest_plugins = ["tests.conftest_uploads"]
+
 # For the tests that load the integration. The recorder, which it depends on, must be set up
 # before ``hass``: hence first in the list.
 LOADS_THE_INTEGRATION = pytest.mark.usefixtures(

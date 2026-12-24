@@ -4,8 +4,9 @@ One task does all the requests, one at a time. It first asks the server where th
 stands (``/state``), then sends what is built meanwhile. Whatever the server or the network
 does, a record leaves the queue only once the server has it, or will never take it.
 
-When the server cannot be reached for so long that the queue is full, the newest records are not
-kept: once it answers, the task starts again from what the server has.
+The recorder is the memory. After a restart of Home Assistant, or when the server could not be
+reached for so long that the queue is full, the task starts again from what the server has: it
+sends what the recorder kept since, then goes on with the live states.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from datetime import datetime
 from typing import Any, Final
 from zoneinfo import ZoneInfo
 
+from homeassistant.components.recorder import is_entity_recorded
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_UNIT_OF_MEASUREMENT, STATE_UNAVAILABLE
 from homeassistant.core import (
@@ -42,6 +44,8 @@ from homeassistant.helpers.event import (
 
 from .api import Action, ActionKind, Outcome, ServerState, SmartMixinClient
 from .builder import Observation, Record, RecordBuilder, Source, replay
+from .contract import FIELDS
+from .history import async_read
 from .refusals import explain
 from .repairs import clear_issues, set_issue
 from .wire import encode_batches
@@ -50,6 +54,8 @@ _LOGGER = logging.getLogger(__name__)
 
 # About eight hours of a station that reports every 15 seconds.
 QUEUE_MAX = 2000
+# States seen during a catch-up: beyond, the recorder again.
+WAITING_MAX = 20_000
 # A value not reported for longer is not the weather any more.
 MAX_AGE_S: Final = 3600
 BACKOFF_START_S: Final = 60
@@ -83,6 +89,9 @@ class Uploader:
             entry.entity_id: entity for entity in ids if (entry := registry.async_get(entity))
         }
         self._missing = len(ids) - len(self._entities)
+        counting = {s.entity for s in self._sources if FIELDS[s.field].shape == "increment"}
+        self._counters = {i for i, entity in self._entities.items() if entity in counting}
+        self._started_at = 0.0
         self._builder: RecordBuilder | None = None
         # What is seen while there is no builder yet.
         self._waiting: list[Observation] = []
@@ -109,6 +118,8 @@ class Uploader:
         ]
         self._entry.async_on_unload(self._stop)
         self._note("missing_entities", self._missing > 0, count=str(self._missing))
+        not_kept = [i for i in entity_ids if not is_entity_recorded(self._hass, i)]
+        self._note("not_recorded", bool(not_kept), entities=", ".join(sorted(not_kept)))
         self._entry.async_create_background_task(self._hass, self._async_run(state), "smartmixin")
 
     @callback
@@ -150,7 +161,10 @@ class Uploader:
     @callback
     def _see(self, seen: Observation) -> None:
         if self._builder is None:
-            self._waiting.append(seen)
+            if len(self._waiting) < WAITING_MAX:
+                self._waiting.append(seen)
+            else:
+                self._is_full = True
             return
         self._build(seen.at)
         self._builder.observe(seen)
@@ -214,8 +228,11 @@ class Uploader:
         while state is not None:
             self._note_state(state)
             self._note_success()
-            self._start_builder(state)
-            state = await self._async_first_state() if await self._async_send(state) else None
+            self._max_records = state.max_records
+            goes_on = await self._async_catch_up(state)
+            if goes_on is None:
+                goes_on = await self._async_send(state)
+            state = await self._async_first_state() if goes_on else None
         self._stop_timer()
         self._builder = None
         self._entry.async_start_reauth(self._hass)
@@ -228,6 +245,7 @@ class Uploader:
         self._queue.clear()
         self._is_full = False
         self._waiting = []
+        self._started_at = time.time()
         self._already_there = [
             self._observation(state, state.last_reported_timestamp)
             for entity_id in self._entities
@@ -243,27 +261,41 @@ class Uploader:
                 return outcome.state
             await asyncio.sleep(self._wait_after(outcome))
 
-    @callback
-    def _start_builder(self, state: ServerState) -> None:
+    async def _async_catch_up(self, state: ServerState) -> bool | None:
+        """Sends what the recorder kept since the last record the server has, then makes the
+        builder of the live states, from where it stands. None: go on. Else as ``_async_drain``."""
         builder = RecordBuilder(
             self._sources,
             zone=ZoneInfo(self._hass.config.time_zone),
             previous_time=state.newest,
             floor_s=state.min_record_interval_s,
-            max_age_s=MAX_AGE_S,
         )
+        # A station that never uploaded has no gap: its history is another matter.
+        if state.newest is not None and state.newest < self._started_at:
+            async for window in async_read(
+                self._hass, self._entities, self._counters, state.newest, self._started_at
+            ):
+                for seen in window.before:
+                    builder.seed(seen)
+                self._queue.extend(replay(builder, window.seen, window.until))
+                if not self._queue:
+                    continue
+                stop = await self._async_drain(state)
+                if stop is not None:
+                    return stop
+                await asyncio.sleep(state.min_post_interval_s)
         for seen in self._already_there:
-            builder.seed(seen)
+            builder.catch_up_with(seen)
+        builder.max_age_s = MAX_AGE_S
         self._keep(replay(builder, self._waiting, time.time()))
         self._waiting, self._already_there = [], []
         self._builder = builder
         self._set_timer()
+        return None
 
     async def _async_send(self, state: ServerState) -> bool:
-        """Sends the records as they come. True: start again from ``/state``. False: the key
-        is refused."""
+        """Sends the live records as they come, until ``_async_drain`` says to stop."""
         refresh_at = time.time() + STATE_REFRESH_S
-        self._max_records = state.max_records
         while True:
             await asyncio.sleep(self._until_next_upload(state.post_interval_s))
             if time.time() >= refresh_at:
@@ -278,19 +310,26 @@ class Uploader:
                     self._note_state(state)
                     if self._builder is not None:
                         self._builder.floor_s = state.min_record_interval_s
-            while self._queue:
-                action = await self._async_send_one()
-                if action.kind is ActionKind.REAUTH:
-                    return False
-                if action.kind is ActionKind.OK:
-                    if self._is_full:
-                        return True
-                    wait = state.min_post_interval_s if self._queue else 0
-                else:
-                    wait = action.wait
-                await asyncio.sleep(wait)
-                if action.kind is ActionKind.BLOCK:
+            stop = await self._async_drain(state)
+            if stop is not None:
+                return stop
+
+    async def _async_drain(self, state: ServerState) -> bool | None:
+        """Sends the queue. None: done. True: start again from ``/state``. False: the key is
+        refused."""
+        while self._queue:
+            action = await self._async_send_one()
+            if action.kind is ActionKind.REAUTH:
+                return False
+            if action.kind is ActionKind.OK:
+                if self._is_full:
                     return True
+                await asyncio.sleep(state.min_post_interval_s if self._queue else 0)
+                continue
+            await asyncio.sleep(action.wait)
+            if action.kind is ActionKind.BLOCK:
+                return True
+        return None
 
     def _until_next_upload(self, interval: int) -> float:
         return interval - (time.time() - spread(self._entry.entry_id, interval)) % interval

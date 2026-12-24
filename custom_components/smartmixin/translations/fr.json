@@ -316,6 +316,10 @@
     "wrong_unit": {
       "title": "Une unité que SmartMixin ne sait pas lire",
       "description": "{name} n’envoie pas ces capteurs, dont l’unité ne correspond pas à ce qu’ils mesurent : {entities}. Changez leur unité dans Home Assistant, ou choisissez d’autres capteurs : Paramètres → Appareils et services → SmartMixin → Configurer."
+    },
+    "not_recorded": {
+      "title": "Des capteurs que l’enregistreur ne garde pas",
+      "description": "{name} envoie ces capteurs, mais l’enregistreur de Home Assistant est réglé pour ne pas les garder : {entities}. Ce qu’ils mesurent pendant un redémarrage ou une coupure d’Internet est perdu. Pour l’éviter, retirez-les des exclusions de l’enregistreur (recorder) dans configuration.yaml."
     }
   }
 }

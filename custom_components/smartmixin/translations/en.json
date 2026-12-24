@@ -316,6 +316,10 @@
     "wrong_unit": {
       "title": "A unit SmartMixin cannot read",
       "description": "{name} does not send these sensors, whose unit does not fit what they measure: {entities}. Change their unit in Home Assistant, or choose other sensors: Settings → Devices & services → SmartMixin → Configure."
+    },
+    "not_recorded": {
+      "title": "Sensors the recorder does not keep",
+      "description": "{name} sends these sensors, but Home Assistant's recorder is set not to keep them: {entities}. What they measure during a restart or an internet outage is lost. To avoid it, remove them from the exclusions of the recorder in configuration.yaml."
     }
   }
 }

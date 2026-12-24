@@ -145,6 +145,23 @@ class RecordBuilder:
                 if self._previous_time is not None:
                     counter.hold(self._previous_time)
 
+    def catch_up_with(self, now: Observation) -> None:
+        """A state as it is, once the recorder's have been replayed. They are dated from their
+        last change; this one says when the entity last spoke. One the recorder does not keep
+        starts here."""
+        for source in self._sources.get(now.entity, ()):
+            current = self._values.get(source.field)
+            if current is not None:
+                self._values[source.field] = current._replace(seen=now.at)
+                continue
+            try:
+                value = convert(source.field, now.state, now.unit)
+            except UnusableStateError:
+                continue
+            self._values[source.field] = _Value(value, now.at)
+            if source.field in self._counters:
+                self._counters[source.field].advance(value, int(now.at))
+
     def observe(self, seen: Observation) -> None:
         if self._take(seen):
             if self._first_change is None:

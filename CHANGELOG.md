@@ -16,3 +16,5 @@ First beta.
 - Set up a station with its upload key, and replace that key. English and French.
 - Choose the devices, the place of their sensors and the rain gauge, with a summary of what
   will be public.
+- Live uploads, and what the recorder kept during a restart or an outage. What needs the user
+  is in Settings → Repairs.
