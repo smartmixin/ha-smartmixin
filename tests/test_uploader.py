@@ -18,7 +18,7 @@ from custom_components.smartmixin import uploader as module
 from custom_components.smartmixin.const import DOMAIN
 
 from .conftest import LOADS_THE_INTEGRATION
-from .conftest_uploads import NOW, SPREAD, issues, settle
+from .conftest_uploads import NOW, SPREAD, issues
 
 pytestmark = LOADS_THE_INTEGRATION
 
@@ -265,7 +265,7 @@ async def test_an_entity_that_is_gone(hass, server, sensors, station, advance):
     assert issues(hass) == {"missing_entities": {"name": "Garden", "count": "1"}}
     # The others go on. (Not in the second in which the station was added: what is seen then
     # is where the counters start.)
-    await settle(hass, advance, 5)
+    await advance(5)
     sensors("rain", 1)
     await advance(20)
     sensors("rain", 2)
@@ -338,7 +338,7 @@ async def test_an_outage_longer_than_the_queue_with_big_requests(
         sensors("temperature", i)
         await advance(20)
     await advance(700)
-    await settle(hass, advance)
+    await advance(30)
     assert server.values("temperature") == list(range(20))
 
 

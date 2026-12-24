@@ -14,7 +14,7 @@ from custom_components.smartmixin import history
 from custom_components.smartmixin import uploader as module
 
 from .conftest import LOADS_THE_INTEGRATION
-from .conftest_uploads import NOW, issues, rain, settle
+from .conftest_uploads import NOW, issues, rain
 
 pytestmark = LOADS_THE_INTEGRATION
 SPEC = Path(__file__).parent / "fixtures" / "backend" / "homeassistant-spec"
@@ -32,7 +32,7 @@ async def test_the_gap_of_a_restart(hass, server, station, past, advance):
     )
     server.state["newest"] = NOW - 3000
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     assert server.records == [
         {"time": NOW - 1800, "span_s": 1200, "fields": {"temperature": 1, "rain": 0.4}},
         {"time": NOW - 1200, "span_s": 600, "fields": {"temperature": 2, "rain": 0.0}},
@@ -47,7 +47,7 @@ async def test_then_live_without_a_seam(hass, server, sensors, station, past, ad
     server.state["newest"] = NOW - 600
     await station.load(wait=False)
     sensors("rain", 100.4)
-    await settle(hass, advance)
+    await advance(30)
     sensors("rain", 101.0)
     sensors("temperature", 2)
     await advance(80)
@@ -68,7 +68,7 @@ async def test_a_station_that_never_uploaded_starts_now(
     """Its history is for later: here, only the present."""
     await past([(-900, "temperature", 1), (-300, "temperature", 2)])
     await station.load(wait=False)
-    await settle(hass, advance, 90)
+    await advance(90)
     assert server.records == []
 
 
@@ -84,7 +84,7 @@ async def test_a_value_from_before_the_gap_is_still_the_weather(
     await past([(-2400, "temperature", 5), (-900, "rain", 1), (-100, "rain", 2)])
     server.state["newest"] = NOW - 200
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     assert server.records[0]["fields"] == {"temperature": 5, "rain": 1.0}
     # Live, it is left out an hour after its last word.
     sensors("rain", 3)
@@ -109,7 +109,7 @@ async def test_a_gauge_away_when_it_stopped(hass, server, station, past, advance
     )
     server.state["newest"] = NOW - 3000
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     assert rain(server) == 0.6
 
 
@@ -125,7 +125,7 @@ async def test_many_records_are_sent_at_the_servers_pace(
     await past([(-7200 + 30 * i, "temperature", i % 50) for i in range(240)])
     server.state |= {"newest": NOW - 7200, "max_records_per_request": 100}
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     assert len(server.records) == 239
     sizes = [len(b["records"]) for b in server.bodies]
     # Two windows of 119 or 120.
@@ -147,7 +147,7 @@ async def test_an_outage_during_the_catch_up(
     server.state["newest"] = NOW - 800
     server.refuse(None, times=2)
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     sensors("rain", 100.6)
     await advance(400, step=5)
     assert rain(server) == 0.6
@@ -172,7 +172,7 @@ async def test_an_outage_longer_than_the_queue(
         sensors("rain", round(100 + i / 10, 1))
         await advance(20, step=5)
     await advance(600, step=5)
-    await settle(hass, advance)
+    await advance(30)
     sensors("rain", 106.5)
     await advance(120, step=5)
     assert rain(server) == 6.5
@@ -195,12 +195,12 @@ async def test_too_much_seen_during_a_catch_up(
     server.state["newest"] = NOW - 800
     server.refuse(None, times=3)
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     for i in range(20):
         sensors("rain", round(100.3 + i / 10, 1))
         await advance(20, step=5)
     await advance(900, step=5)
-    await settle(hass, advance)
+    await advance(30)
     sensors("rain", 103)
     await advance(120, step=5)
     assert rain(server) == 3.0
@@ -230,7 +230,7 @@ async def test_any_cut_gives_the_same_weather(
         server.records.clear()
         server.state["newest"] = newest
         await station.load(wait=False)
-        await settle(hass, advance)
+        await advance(30)
         assert await hass.config_entries.async_unload(station.entry_id)
         kept = [r for r in server.records if r["time"] <= stop + 9_000]
         booked += sum(r["fields"].get("rain", 0) for r in kept)
@@ -238,7 +238,7 @@ async def test_any_cut_gives_the_same_weather(
     server.records.clear()
     server.state["newest"] = newest
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     booked += rain(server)
     assert round(booked, 3) == round(total - 100, 3)
 
@@ -276,7 +276,7 @@ async def test_the_golden_backfill(hass, server, sensors, station, past, advance
     await past(states)
     server.state["newest"] = start
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     # The recorder keeps no record of a report that changed nothing.
     expected, before = [], (9, None)
     for record in golden:
@@ -297,12 +297,12 @@ async def test_what_is_seen_beyond_the_memory_during_a_catch_up(
     server.state["newest"] = NOW - 800
     server.refuse(None, times=2)
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     for i in range(10):
         sensors("temperature", 10 + i)
-        await settle(hass, advance, 20)
+        await advance(20)
     await advance(400, step=5)
-    await settle(hass, advance, 60)
+    await advance(60)
     assert server.values("temperature") == [2, *range(10, 20)]
 
 
@@ -324,7 +324,7 @@ async def test_how_far_back_a_counter_is_looked_for(
     )
     server.state["newest"] = NOW - 3000
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     assert rain(server) == expected
 
 
@@ -341,5 +341,5 @@ async def test_states_that_the_database_gives_in_any_order(
     await past([(-900, "rain", 100.0), (-600, "rain", 100.2), (-300, "rain", 100.6)])
     server.state["newest"] = NOW - 800
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     assert [r["fields"]["rain"] for r in server.records] == [0.2, 0.4]

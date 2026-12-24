@@ -91,15 +91,50 @@ def server(aioclient_mock, server_state, freezer):
 
 
 @pytest.fixture
-def advance(hass, freezer):
+async def recorder_answers(hass, recorder_mock, monkeypatch):
+    """Waits for the recorder. It answers from threads of its own, in real time, while the time
+    of the tests is not: on a slow machine, minutes would pass before a read ends."""
+    asked = set()
+    execute, written = recorder_mock.async_add_executor_job, recorder_mock.async_block_till_done
+
+    def ask(target, *args):
+        answer = execute(target, *args)
+        asked.add(answer)
+        answer.add_done_callback(asked.discard)
+        return answer
+
+    async def write():
+        waiting = object()
+        asked.add(waiting)
+        try:
+            await written()
+        finally:
+            asked.discard(waiting)
+
+    monkeypatch.setattr(recorder_mock, "async_add_executor_job", ask)
+    monkeypatch.setattr(recorder_mock, "async_block_till_done", write)
+
+    async def wait():
+        for _ in range(8):
+            await asyncio.sleep(0)
+        while asked:
+            await execute(lambda: None)
+            for _ in range(8):
+                await asyncio.sleep(0)
+
+    return wait
+
+
+@pytest.fixture
+def advance(hass, freezer, recorder_answers):
     """Lets time pass, second by second or by larger steps."""
 
     async def pass_time(seconds, step=1):
+        await recorder_answers()
         for _ in range(int(seconds / step)):
             freezer.tick(step)
             async_fire_time_changed(hass)
-            for _ in range(8):
-                await asyncio.sleep(0)
+            await recorder_answers()
 
     return pass_time
 
@@ -143,7 +178,7 @@ def sensors(hass):
 
 
 @pytest.fixture
-async def station(hass, server, sensors, on_the_minute):
+async def station(hass, server, sensors, on_the_minute, recorder_answers):
     """A station that sends a temperature and the rain, loaded. Its uploads fall on minutes."""
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -166,10 +201,8 @@ async def station(hass, server, sensors, on_the_minute):
         """``wait``: until it sends what it sees live, if that needs no time to pass."""
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
-        for _ in range(100 if wait else 0):
-            if entry.runtime_data._builder is not None:
-                break
-            await answers(hass)
+        if wait:
+            await recorder_answers()
         # Not what a quick catch-up may have sent already.
         server.requests[:] = [r for r in server.requests if r[0] != "GET"]
         return entry
@@ -205,23 +238,6 @@ def past(hass, sensors, freezer):
         freezer.move_to(dt_util.utc_from_timestamp(NOW))
 
     return live
-
-
-async def answers(hass):
-    """Until the recorder has written, and read, what it was asked to."""
-    await get_instance(hass).async_block_till_done()
-    # It reads from several threads: leave them some real time.
-    for _ in range(5):
-        await get_instance(hass).async_add_executor_job(lambda: None)
-    for _ in range(8):
-        await asyncio.sleep(0)
-
-
-async def settle(hass, advance, seconds=30):
-    """Lets the recorder answer: it does so from its own thread, whatever the clock says."""
-    for _ in range(int(seconds)):
-        await answers(hass)
-        await advance(1)
 
 
 def rain(server):

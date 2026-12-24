@@ -22,7 +22,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.smartmixin import history
 
 from .conftest import LOADS_THE_INTEGRATION
-from .conftest_uploads import NOW, issues, rain, settle
+from .conftest_uploads import NOW, issues, rain
 
 pytestmark = LOADS_THE_INTEGRATION
 
@@ -79,12 +79,12 @@ async def test_a_database_error_is_not_the_end(
     server.state["newest"] = NOW - 600
     broken_reads(1)
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     # Not the present alone: the server would never want the gap after it.
     assert server.records == []
     # Nor yet the user's business.
     assert issues(hass) == {}
-    await settle(hass, advance, 90)
+    await advance(90)
     assert rain(server) == 0.4
     assert len(ours(caplog, "ERROR")) == 1
     assert issues(hass) == {}
@@ -97,13 +97,13 @@ async def test_a_database_that_stays_broken(
     server.state["newest"] = NOW - 600
     broken_reads(5)
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     for _ in range(9):
-        await settle(hass, advance, 3)
+        await advance(3)
         await advance(60, step=5)
     assert issues(hass) == {"history": {"name": "Garden", "error": "OperationalError"}}
     for _ in range(60):
-        await settle(hass, advance, 3)
+        await advance(3)
         await advance(60, step=5)
     assert rain(server) == 0.4
     assert issues(hass) == {}
@@ -139,7 +139,7 @@ async def test_a_recorder_that_does_not_answer(
     await advance(590, step=10)
     assert len(waits) == 1
     await advance(120, step=10)
-    await settle(hass, advance, 20)
+    await advance(20)
     assert waits == []
     assert rain(server) == 0.4
 
@@ -165,10 +165,10 @@ async def test_waits_for_what_is_on_its_way_to_the_database(
     is_written = asyncio.Event()
     written(is_written.wait)
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     assert server.records == []
     is_written.set()
-    await settle(hass, advance)
+    await advance(30)
     assert rain(server) == 0.4
 
 
@@ -190,7 +190,7 @@ async def test_a_restart_of_home_assistant_makes_the_past_old(
     await started_at(-90)
     server.state["newest"] = NOW - 7400
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     assert [r["fields"] for r in server.records] == [
         {"rain": 0.2},
         {"temperature": 9.0, "rain": 0.0},
@@ -205,7 +205,7 @@ async def test_a_gauge_that_has_not_spoken_since_a_restart(
     await started_at(-90)
     server.state["newest"] = NOW - 7400
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     assert [r["fields"] for r in server.records] == [
         {"temperature": 9.0},
         {"temperature": 9.0, "rain": 0.2},
@@ -217,7 +217,7 @@ async def test_a_thermometer_that_died(hass, server, sensors, station, past, adv
     await past([(-500_000, "temperature", 21.0), (-9000, "rain", 100.0), (-100, "rain", 100.2)])
     server.state["newest"] = NOW - 200
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     assert [r["fields"] for r in server.records] == [{"rain": 0.2}]
 
 
@@ -234,7 +234,7 @@ async def test_a_thermometer_that_dies_during_the_gap(
     )
     server.state["newest"] = NOW - 8000
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     assert [r["fields"] for r in server.records] == [
         {"temperature": 21.0, "rain": 0.2},
         {"rain": 0.2},
@@ -246,7 +246,7 @@ async def test_a_gauge_that_says_nothing(hass, server, sensors, station, past, a
     await past([(-90_000, "rain", 100.0), (-9000, "temperature", 1), (-100, "temperature", 2)])
     server.state["newest"] = NOW - 8000
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     assert [r["fields"] for r in server.records] == [{"temperature": 2, "rain": 0.0}]
 
 
@@ -296,7 +296,7 @@ async def test_a_thermometer_that_was_dead_for_a_while(
     )
     server.state["newest"] = NOW - 39_000
     await station.load(wait=False)
-    await settle(hass, advance, 90)
+    await advance(90)
     # Its first state is a record when it comes after the start.
     records = [r["fields"] for r in server.records if r["time"] > NOW - 38_000]
     assert records == [
@@ -326,7 +326,7 @@ async def test_silence_before_a_stop_of_home_assistant_is_not_known(
     await started_at(-1500)
     server.state["newest"] = NOW - 8900
     await station.load(wait=False)
-    await settle(hass, advance, 60)
+    await advance(60)
     assert [r["fields"] for r in server.records] == [
         {"temperature": 21.0, "rain": 0.2},
         {"rain": 0.2},
@@ -346,7 +346,7 @@ async def test_a_change_the_recorder_missed(hass, server, sensors, station, past
     get_instance(hass).set_enable(True)
     server.state["newest"] = NOW - 600
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     sensors("rain", 100.6)
     await advance(70)
     assert server.records[-1]["fields"] == {"temperature": 5.0, "rain": 0.6}
@@ -362,7 +362,7 @@ async def test_a_state_that_is_gone_at_the_end(
     get_instance(hass).set_enable(True)
     server.state["newest"] = NOW - 600
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     sensors("rain", 100.6)
     await advance(70)
     assert server.records[-1]["fields"] == {"rain": 0.6}
@@ -376,7 +376,7 @@ async def test_a_thermometer_that_repeats_itself_is_alive(
     await past([*same, (-9000, "rain", 100.0), (-100, "rain", 100.2)])
     server.state["newest"] = NOW - 200
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     assert [r["fields"] for r in server.records] == [{"temperature": 21.0, "rain": 0.2}]
 
 
@@ -391,7 +391,7 @@ async def test_before_the_first_upload(hass, server, sensors, station, advance):
     assert server.records == []
     assert await hass.config_entries.async_unload(station.entry_id)
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     assert rain(server) == 1.0
 
 
@@ -411,7 +411,7 @@ async def test_a_gauge_away_for_a_night(hass, server, sensors, station, past, ad
     )
     server.state["newest"] = NOW - 3000
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     assert rain(server) == 0.2
 
 
@@ -423,7 +423,7 @@ async def test_a_gauge_removed_for_a_while(hass, server, sensors, station, past,
     await past([(-1000, "rain", 100.6)])
     server.state["newest"] = NOW - 3000
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     assert rain(server) == 0.6
 
 
@@ -436,7 +436,7 @@ async def test_a_dry_spell_longer_than_the_recorder(hass, server, sensors, stati
     server.state["newest"] = NOW - 600
     await station.load(wait=False)
     sensors("rain", 100.6)
-    await settle(hass, advance, 70)
+    await advance(70)
     assert rain(server) == 0.6
 
 
@@ -447,7 +447,7 @@ async def test_a_quiet_night_then_rain(hass, server, sensors, station, past, adv
     await past([*quiet, (-1000, "rain", 102.0)])
     server.state["newest"] = NOW - 50_000
     await station.load(wait=False)
-    await settle(hass, advance)
+    await advance(30)
     assert rain(server) == 2.0
 
 
@@ -467,7 +467,7 @@ async def test_a_clock_that_was_ahead(hass, server, sensors, station, advance, j
     for i in range(8):
         await advance(1000, step=20)
         sensors("temperature", 2 + i)
-        await settle(hass, advance, 3)
+        await advance(3)
     await advance(120, step=5)
     assert issues(hass) == {}
     assert server.values("temperature")[-1] == 9
@@ -485,7 +485,7 @@ async def test_a_clock_that_goes_back(hass, server, sensors, station, advance, j
     server.clock_lag = 0
     await advance(60)
     sensors("temperature", 2)
-    await settle(hass, advance)
+    await advance(30)
     sensors("temperature", 3)
     await advance(90)
     assert server.values("temperature")[-1] == 3
@@ -500,7 +500,7 @@ async def test_a_clock_that_was_behind(hass, server, sensors, station, past, adv
     jump(-50_000)
     server.clock_lag = -50_000
     await station.load(wait=False)
-    await settle(hass, advance, 5)
+    await advance(5)
     sensors("temperature", 6)
     await advance(20)
     jump(50_000)
@@ -530,7 +530,7 @@ async def test_a_clock_that_goes_wrong(hass, server, sensors, station, advance, 
     server.refuse(400, "future_timestamp", times=50)
     for i in range(30):
         sensors("temperature", 2 + i)
-        await settle(hass, advance, 3)
+        await advance(3)
         await advance(60, step=5)
     assert issues(hass) == {"clock": {"name": "Garden", "minutes": "1440"}}
     assert len(ours(caplog, "WARNING")) == 1
@@ -545,7 +545,7 @@ async def test_a_clock_behind_the_last_record(hass, server, sensors, station, pa
     server.clock_lag = -50_000
     sensors("rain", 101.0)
     await station.load(wait=False)
-    await settle(hass, advance, 5)
+    await advance(5)
     await advance(300, step=5)
     jump(50_000)
     server.clock_lag = 0
@@ -594,7 +594,7 @@ async def test_a_refusal_of_the_uploads_only(hass, server, sensors, station, adv
     server.refuse(404, times=20)
     for i in range(6):
         sensors("temperature", i)
-        await settle(hass, advance, 5)
+        await advance(5)
         await advance(3700, step=20)
     assert len(ours(caplog, "WARNING")) == 1
     assert ours(caplog, "INFO") == []
@@ -637,11 +637,11 @@ async def test_twins_made_after_a_restart(hass, server, station, advance):
     source = {"entity": make("tempf").id, "field": "temperature", "daily": False}
     hass.config_entries.async_update_entry(station, options=station.options | {"sources": [source]})
     await station.load()
-    await settle(hass, advance)
+    await advance(30)
     celsius = make("tempc")
     make("humidity")
     hass.states.async_set(celsius.entity_id, "10", {"unit_of_measurement": "°C"})
-    await settle(hass, advance)
+    await advance(30)
     hass.states.async_set(celsius.entity_id, "11", {"unit_of_measurement": "°C"})
     await advance(90)
     assert server.values("temperature")[-1] == 11
