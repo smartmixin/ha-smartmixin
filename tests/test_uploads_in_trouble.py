@@ -429,7 +429,7 @@ async def test_a_gauge_removed_for_a_while(hass, server, sensors, station, past,
 
 async def test_a_dry_spell_longer_than_the_recorder(hass, server, sensors, station, past, advance):
     """Its only state was purged, but Home Assistant still shows it."""
-    await past([(-2_000_000, "rain", 100.0), (-900, "temperature", 5)])
+    await past([(-2_000_000, "rain", 100.0), (-900, "temperature", 5), (-300, "temperature", 6)])
 
     await hass.services.async_call("recorder", "purge", {"keep_days": 1}, blocking=True)
     await get_instance(hass).async_block_till_done()
@@ -437,6 +437,7 @@ async def test_a_dry_spell_longer_than_the_recorder(hass, server, sensors, stati
     await station.load(wait=False)
     sensors("rain", 100.6)
     await advance(70)
+    assert server.records[0]["fields"] == {"temperature": 6, "rain": 0.0}
     assert rain(server) == 0.6
 
 
