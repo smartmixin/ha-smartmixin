@@ -160,6 +160,10 @@ class Counter:
         self._state: _State | None = None
         self._held_until: int | None = None
 
+    @property
+    def has_started(self) -> bool:
+        return self._state is not None
+
     def hold(self, at: int) -> float | None:
         """The counter was there until ``at`` and said nothing new: no rain, and no reading to
         judge either. What to book, as ``advance``."""

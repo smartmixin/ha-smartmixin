@@ -29,6 +29,17 @@ their sensors say they measure: one that only gives a UV index without saying so
 stations. A sensor without a place is never sent. "Configure" shows the same steps again, with
 your answers; the channels of the rooms and probes do not change.
 
+## What is sent, and when
+
+- A record each time the station reports, 15 seconds apart at least, sent every minute.
+- **After a restart of Home Assistant or an internet outage**, what the recorder kept meanwhile
+  is sent first. Nothing to do. The recorder keeps ten days by default (`purge_keep_days`), and
+  must not exclude the sensors you send.
+- Rain and lightning are counted as SmartMixin does for a station that uploads directly:
+  resets, dropouts and corrections of the counters are not rain.
+- When something needs you (a new key, a wrong clock, a unit that does not fit), it is in
+  Settings → Repairs.
+
 ## Development
 
 ```sh

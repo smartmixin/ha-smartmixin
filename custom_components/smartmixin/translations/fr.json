@@ -291,5 +291,39 @@
     "too_many_attempts": {
       "message": "Trop de tentatives. Réessayez dans {minutes} min."
     }
+  },
+  "issues": {
+    "other_software": {
+      "title": "Un autre logiciel envoie pour {name}",
+      "description": "SmartMixin refuse les mesures de {name} : un autre logiciel envoie déjà avec cette clé.\n\nPour utiliser Home Assistant à sa place, choisissez « Changer de logiciel » dans les réglages de la station dans l’app SmartMixin. Les envois reprennent dans l’heure."
+    },
+    "update_required": {
+      "title": "Mettre à jour l’intégration SmartMixin",
+      "description": "SmartMixin ne prend plus en charge cette version de l’intégration, et {name} n’envoie plus rien. Mettez-la à jour dans HACS, puis redémarrez Home Assistant."
+    },
+    "outdated": {
+      "title": "Nouvelle version de l’intégration SmartMixin",
+      "description": "La version {latest} est disponible. {name} envoie encore ses mesures, mais mettez l’intégration à jour dans HACS."
+    },
+    "clock": {
+      "title": "L’horloge de Home Assistant n’est pas à l’heure",
+      "description": "L’horloge de Home Assistant et celle de SmartMixin ont {minutes} minutes d’écart. Les mesures de {name} sont mal datées, et risquent d’être refusées. Vérifiez la date et l’heure de la machine qui fait tourner Home Assistant."
+    },
+    "missing_entities": {
+      "title": "Des capteurs de {name} ont disparu",
+      "description": "Des capteurs que {name} envoie à SmartMixin n’existent plus dans Home Assistant : {count}. Ouvrez Paramètres → Appareils et services → SmartMixin → Configurer pour en choisir d’autres."
+    },
+    "wrong_unit": {
+      "title": "Une unité que SmartMixin ne sait pas lire",
+      "description": "{name} n’envoie pas ces capteurs, dont l’unité ne correspond pas à ce qu’ils mesurent : {entities}. Changez leur unité dans Home Assistant, ou choisissez d’autres capteurs : Paramètres → Appareils et services → SmartMixin → Configurer."
+    },
+    "not_recorded": {
+      "title": "Des capteurs que l’enregistreur ne garde pas",
+      "description": "{name} envoie ces capteurs, mais l’enregistreur de Home Assistant est réglé pour ne pas les garder : {entities}. Ce qu’ils mesurent pendant un redémarrage ou une coupure d’Internet est perdu. Pour l’éviter, retirez-les des exclusions de l’enregistreur (recorder) dans configuration.yaml."
+    },
+    "history": {
+      "title": "L’historique est illisible",
+      "description": "SmartMixin n’arrive pas à lire l’enregistreur de Home Assistant ({error}) : les envois de {name} attendent. Vérifiez l’espace disque et la base de données de l’enregistreur dans le journal de Home Assistant. Les envois reprendront tout seuls."
+    }
   }
 }

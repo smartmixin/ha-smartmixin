@@ -26,8 +26,10 @@ from .model import (
     Rain,
     Reason,
 )
+from .stored import CONF_SOURCES, follow_twins, sources_of
 
 __all__ = [
+    "CONF_SOURCES",
     "Conflict",
     "Decision",
     "Entity",
@@ -41,7 +43,9 @@ __all__ = [
     "current_devices",
     "decide",
     "entities_of_devices",
+    "follow_twins",
     "propose",
+    "sources_of",
 ]
 
 

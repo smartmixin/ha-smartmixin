@@ -74,8 +74,8 @@ class RecordBuilder:
     ) -> None:
         """``previous_time``: the station's last record, already sent. ``max_age_s``: leave out
         values not reported for longer, counters aside: many gauges only report when it rains.
-        None for the recorder, which does not keep reports. ``floor_s`` and ``max_age_s`` can be
-        changed at any time."""
+        None for the recorder's states, whose ages the reader knows better. ``floor_s`` and
+        ``max_age_s`` can be changed at any time."""
         self._sources: dict[str, list[Source]] = {}
         self._counters: dict[str, Counter] = {}
         fields: set[str] = set()
@@ -94,12 +94,17 @@ class RecordBuilder:
         self._previous_time = previous_time
         self._values: dict[str, _Value] = {}
         self._highest: dict[str, float | int] = {}
-        # The counters read since the last record.
+        # The counters read since the last record, and those that were away before.
         self._read: set[str] = set()
+        self._away: set[str] = set()
         self._first_change: float | None = None
         self._last_change = 0.0
         # By field: a unit that does not fit it, for the user to correct.
         self.wrong_units: dict[str, str | None] = {}
+
+    @property
+    def previous_time(self) -> int | None:
+        return self._previous_time
 
     @property
     def due(self) -> int | None:
@@ -119,7 +124,7 @@ class RecordBuilder:
             try:
                 value = convert(field, seen.state, seen.unit)
             except UnusableStateError as error:
-                self._values.pop(field, None)
+                self._leave(field)
                 if error.wrong_unit:
                     self.wrong_units[field] = seen.unit
                 continue
@@ -132,18 +137,48 @@ class RecordBuilder:
             usable = True
         return usable
 
-    def seed(self, seen: Observation) -> None:
-        """A state as it was at ``previous_time``, however old: where counters start from."""
-        if not self._take(seen):
-            return
+    def _leave(self, field: str) -> None:
+        self._values.pop(field, None)
+        if field in self._counters:
+            self._away.add(field)
+
+    def seed(self, *states: Observation) -> None:
+        """The states as they were at ``previous_time``, however old: where counters start from.
+        For a counter that was away then, first the last value it had."""
+        for seen in states:
+            if not self._take(seen):
+                continue
+            for source in self._sources[seen.entity]:
+                if source.field in self._counters and source.field in self._values:
+                    value = self._values[source.field].value
+                    self._counters[source.field].advance(value, int(seen.at))
         self._highest.clear()
         self._read.clear()
-        for source in self._sources[seen.entity]:
-            counter = self._counters.get(source.field)
-            if counter is not None and source.field in self._values:
-                counter.advance(self._values[source.field].value, int(seen.at))
-                if self._previous_time is not None:
-                    counter.hold(self._previous_time)
+        if self._previous_time is not None:
+            for field in self._counters.keys() & self._values.keys():
+                self._counters[field].hold(self._previous_time)
+
+    def catch_up_with(self, now: Observation) -> None:
+        """A state as it is, once the recorder's have been replayed. They are dated from their
+        last change; this one says when the entity last spoke. It also counts when the recorder
+        missed it, and one that the recorder does not keep starts here."""
+        for source in self._sources.get(now.entity, ()):
+            field = source.field
+            try:
+                value = convert(field, now.state, now.unit)
+            except UnusableStateError:
+                self._leave(field)
+                continue
+            former = self._values.get(field)
+            self._values[field] = _Value(value, now.at)
+            counter = self._counters.get(field)
+            if counter is None:
+                continue
+            if not counter.has_started:
+                counter.advance(value, int(now.at))
+                self._away.discard(field)
+            elif former is None or former.value != value:
+                self._read.add(field)  # to book with the next record
 
     def observe(self, seen: Observation) -> None:
         if self._take(seen):
@@ -194,7 +229,14 @@ class RecordBuilder:
         counter = self._counters[field]
         # Judged when it is read, not when another sensor makes a record: an old reading would
         # confirm a reset, or start a new day, all by itself.
-        amount = counter.advance(current.value, time) if field in self._read else counter.hold(time)
+        if field not in self._read:
+            amount = counter.hold(time)
+        else:
+            if field not in self._away:
+                # There all along, if silent: what it rose by is new.
+                counter.hold(time)
+            self._away.discard(field)
+            amount = counter.advance(current.value, time)
         if amount is not None and contract.FIELDS[field].integer:
             return int(amount)
         return amount

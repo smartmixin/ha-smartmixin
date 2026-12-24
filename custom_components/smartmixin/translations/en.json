@@ -291,5 +291,39 @@
     "too_many_attempts": {
       "message": "Too many attempts. Try again in {minutes} min."
     }
+  },
+  "issues": {
+    "other_software": {
+      "title": "Other software uploads for {name}",
+      "description": "SmartMixin refuses the measures of {name}: other software already uploads with this key.\n\nTo use Home Assistant instead, choose \"Change software\" in the station's settings in the SmartMixin app. Uploads start again within an hour."
+    },
+    "update_required": {
+      "title": "Update the SmartMixin integration",
+      "description": "SmartMixin no longer supports this version of the integration, and {name} no longer uploads. Update it in HACS, then restart Home Assistant."
+    },
+    "outdated": {
+      "title": "A new version of the SmartMixin integration",
+      "description": "Version {latest} is available. {name} still uploads, but please update the integration in HACS."
+    },
+    "clock": {
+      "title": "The clock of Home Assistant is wrong",
+      "description": "The clock of Home Assistant and that of SmartMixin are {minutes} minutes apart. The measures of {name} are dated wrong, and may be refused. Check the date and time of the machine that runs Home Assistant."
+    },
+    "missing_entities": {
+      "title": "Sensors of {name} are gone",
+      "description": "Sensors that {name} sends to SmartMixin no longer exist in Home Assistant: {count}. Open Settings → Devices & services → SmartMixin → Configure to choose others."
+    },
+    "wrong_unit": {
+      "title": "A unit SmartMixin cannot read",
+      "description": "{name} does not send these sensors, whose unit does not fit what they measure: {entities}. Change their unit in Home Assistant, or choose other sensors: Settings → Devices & services → SmartMixin → Configure."
+    },
+    "not_recorded": {
+      "title": "Sensors the recorder does not keep",
+      "description": "{name} sends these sensors, but Home Assistant's recorder is set not to keep them: {entities}. What they measure during a restart or an internet outage is lost. To avoid it, remove them from the exclusions of the recorder in configuration.yaml."
+    },
+    "history": {
+      "title": "History cannot be read",
+      "description": "SmartMixin cannot read Home Assistant's recorder ({error}), so the uploads of {name} are waiting. Check the disk space and the recorder's database in Home Assistant's log. The uploads start again by themselves."
+    }
   }
 }

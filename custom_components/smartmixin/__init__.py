@@ -19,9 +19,11 @@ from homeassistant.loader import async_get_integration
 from . import contract
 from .api import InvalidServerUrlError, SmartMixinClient
 from .const import DOMAIN, SERVER_URL_ENV
+from .mapping import follow_twins, sources_of
 from .refusals import NEEDS_THE_USER, explain
+from .uploader import Uploader
 
-type SmartMixinConfigEntry = ConfigEntry[SmartMixinClient]
+type SmartMixinConfigEntry = ConfigEntry[Uploader]
 
 
 async def async_create_client(hass: HomeAssistant, key: str) -> SmartMixinClient:
@@ -56,7 +58,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmartMixinConfigEntry) -
         )
     if outcome.state.station not in (None, entry.unique_id):
         raise ConfigEntryError(translation_domain=DOMAIN, translation_key="other_station")
-    entry.runtime_data = client
+    sources = follow_twins(hass, sources_of(entry.options))
+    entry.runtime_data = Uploader(hass, entry, client, sources)
+    entry.runtime_data.start(outcome.state)
     return True
 
 
