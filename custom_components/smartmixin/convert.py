@@ -55,7 +55,7 @@ _FACTORS: Final[dict[str, dict[str | None, float]]] = {
     "°": {"°": 1},
     "W/m²": {"W/m²": 1, "BTU/(h⋅ft²)": 3.154591},
     "lux": {"lx": 1},
-    "index": {None: 1, "UV index": 1, "index": 1, "Index": 1},
+    "index": dict.fromkeys((None, "UV index", "index", "Index", "UV", "UVI"), 1),
     "count": {None: 1, "strikes": 1},
     "ppm": {"ppm": 1, "ppb": 0.001},
     "0/1": {None: 1},

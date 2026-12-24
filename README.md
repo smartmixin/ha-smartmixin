@@ -42,6 +42,10 @@ SmartMixin backend checkout:
 `tests/fixtures/counter_vectors.json` holds what the server books on generated counters;
 `tools/record_counter_vectors.py` explains how to record it again when those rules change.
 
+`tests/fixtures/ecowitt.json` holds real uploads of Ecowitt gateways, from
+[ecowitt2mqtt](https://github.com/bachya/ecowitt2mqtt) (MIT licence, copyright (c) 2020-2023
+Aaron Bach), with what the server reads in them. `tools/record_ecowitt.py` records it.
+
 ### Release
 
 1. In a pull request, set `version` in `custom_components/smartmixin/manifest.json`, and finish
