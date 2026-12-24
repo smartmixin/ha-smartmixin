@@ -45,7 +45,7 @@ from homeassistant.helpers.event import (
 from .api import Action, ActionKind, Outcome, ServerState, SmartMixinClient
 from .builder import Observation, Record, RecordBuilder, Source, replay
 from .contract import FIELDS
-from .history import Current, async_read
+from .history import Current, async_read, is_converting
 from .mapping import follow_twins, sources_of
 from .refusals import explain
 from .repairs import clear_issues, set_issue
@@ -64,6 +64,7 @@ BACKOFF_MAX_S: Final = 1800
 STATE_REFRESH_S: Final = 24 * 3600
 STATE_RETRY_S: Final = 3600
 CLOCK_TOLERANCE_S: Final = 300
+TIMER_MAX_S: Final = 60
 # A gateway's new entities come one after the other.
 NEW_ENTITIES_S: Final = 10
 # Failures of the database in a row before it is the user's business.
@@ -226,8 +227,9 @@ class Uploader:
             self._build(time.time())
             self._set_timer()
 
-        # A little after, for the comparison above.
-        delay = max(self._builder.due - time.time(), 0) + 0.1
+        # A little after, for the comparison above. Looked at again soon: the clock may be
+        # corrected meanwhile.
+        delay = min(max(self._builder.due - time.time(), 0), TIMER_MAX_S) + 0.1
         self._cancel_timer = async_call_later(self._hass, delay, fire)
 
     @callback
@@ -347,8 +349,10 @@ class Uploader:
             if stop is not None:
                 return stop
             await asyncio.sleep(state.min_post_interval_s)
-        for now in self._current.values():
-            builder.catch_up_with(now.seen)
+        for entity_id, entity in self._entities.items():
+            now = self._current.get(entity_id)
+            away = Observation(self._started_at, entity, STATE_UNAVAILABLE, None)
+            builder.catch_up_with(now.seen if now else away)
         builder.max_age_s = MAX_AGE_S
         self._keep(replay(builder, self._waiting, time.time()))
         self._waiting, self._current = [], {}
@@ -468,7 +472,7 @@ class Uploader:
                 self._entry.title,
                 exc_info=error,
             )
-        if self._errors >= ERRORS_BEFORE_ISSUE:
+        if self._errors >= ERRORS_BEFORE_ISSUE and not is_converting(self._hass):
             self._note("history", True, error=type(error).__name__)
         return _backoff(self._errors)
 

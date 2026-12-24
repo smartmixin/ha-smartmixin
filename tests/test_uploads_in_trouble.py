@@ -5,7 +5,10 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 import time
+from contextlib import nullcontext
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 from homeassistant.components.recorder import get_instance
@@ -141,6 +144,19 @@ async def test_a_recorder_that_does_not_answer(
     assert rain(server) == 0.4
 
 
+@pytest.mark.parametrize("migrating", [True, False])
+async def test_a_recorder_that_is_busy(
+    hass, server, sensors, station, past, advance, written, migrating
+):
+    """After an update of Home Assistant, it may convert its database for hours."""
+    await past([(-900, "rain", 100.0)])
+    written(asyncio.Event().wait)
+    history.get_instance(hass).migration_in_progress = migrating
+    await station.load(wait=False)
+    await advance(3 * 3600, step=20)
+    assert (issues(hass) == {}) is migrating
+
+
 async def test_waits_for_what_is_on_its_way_to_the_database(
     hass, server, sensors, station, past, advance, written
 ):
@@ -250,6 +266,108 @@ async def test_the_starts_of_home_assistant_are_in_utc(
     assert starts == [NOW - 90]
 
 
+def test_the_starts_of_home_assistant_in_another_database(monkeypatch):
+    """PostgreSQL gives them in the time zone of its server, and says which."""
+    at = datetime.fromtimestamp(NOW, timezone(timedelta(hours=1)))
+    session = MagicMock()
+    session.query().filter().filter().all.return_value = [SimpleNamespace(start=at)]
+    monkeypatch.setattr(history, "session_scope", lambda **_: nullcontext(session))
+    assert history._starts_of_home_assistant(None, NOW - 100, NOW) == [NOW]
+
+
+@pytest.mark.parametrize("window", [6 * 3600, 3600])
+@pytest.mark.parametrize("since", [-40_000, -38_900])
+async def test_a_thermometer_that_was_dead_for_a_while(
+    hass, server, sensors, station, past, advance, monkeypatch, window, since
+):
+    """In the middle of the gap: it speaks again since."""
+    monkeypatch.setattr(history, "WINDOW_S", window)
+    await past(
+        [
+            (since, "temperature", 21.0),
+            (-40_000, "rain", 100.0),
+            (-34_000, "temperature", 21.0),  # says it again, then no more
+            (-32_000, "rain", 100.2),
+            (-28_000, "rain", 100.4),
+            (-10_000, "temperature", 9.0),
+            (-9_000, "rain", 100.6),
+            (-10, "temperature", 9.5),
+        ]
+    )
+    server.state["newest"] = NOW - 39_000
+    await station.load(wait=False)
+    await settle(hass, advance, 90)
+    # Its first state is a record when it comes after the start.
+    records = [r["fields"] for r in server.records if r["time"] > NOW - 38_000]
+    assert records == [
+        {"temperature": 21.0, "rain": 0.2},
+        {"rain": 0.2},
+        {"temperature": 9.0, "rain": 0.0},
+        {"temperature": 9.0, "rain": 0.2},
+        {"rain": 0.0, "temperature": 9.5},
+    ]
+
+
+@pytest.mark.parametrize("window", [6 * 3600, 1800])
+async def test_silence_before_a_stop_of_home_assistant_is_not_known(
+    hass, server, sensors, station, past, advance, started_at, monkeypatch, window
+):
+    """The recorder has no time to write that a value was said again."""
+    monkeypatch.setattr(history, "WINDOW_S", window)
+    await past(
+        [
+            (-9000, "temperature", 21.0),
+            (-9000, "rain", 100.0),
+            (-3000, "rain", 100.2),
+            (-1000, "rain", 100.4),
+            (-500, "temperature", 9.0),
+        ]
+    )
+    await started_at(-1500)
+    server.state["newest"] = NOW - 8900
+    await station.load(wait=False)
+    await settle(hass, advance, 60)
+    assert [r["fields"] for r in server.records] == [
+        {"temperature": 21.0, "rain": 0.2},
+        {"rain": 0.2},
+        {"temperature": 9.0, "rain": 0.0},
+    ]
+
+
+async def test_a_change_the_recorder_missed(hass, server, sensors, station, past, advance, freezer):
+    """Its disk was full: what Home Assistant shows now is the weather."""
+    await past([(-900, "temperature", 21.0), (-900, "rain", 100.0)])
+    get_instance(hass).set_enable(False)
+    freezer.move_to(dt_util.utc_from_timestamp(NOW - 300))
+    sensors("temperature", 5.0)
+    sensors("rain", 100.4)
+    await get_instance(hass).async_block_till_done()
+    freezer.move_to(dt_util.utc_from_timestamp(NOW))
+    get_instance(hass).set_enable(True)
+    server.state["newest"] = NOW - 600
+    await station.load(wait=False)
+    await settle(hass, advance)
+    sensors("rain", 100.6)
+    await advance(70)
+    assert server.records[-1]["fields"] == {"temperature": 5.0, "rain": 0.6}
+
+
+async def test_a_state_that_is_gone_at_the_end(
+    hass, server, sensors, station, past, advance, freezer
+):
+    await past([(-900, "temperature", 21.0), (-900, "rain", 100.0)])
+    get_instance(hass).set_enable(False)
+    hass.states.async_remove(sensors.entities["temperature"].entity_id)
+    await get_instance(hass).async_block_till_done()
+    get_instance(hass).set_enable(True)
+    server.state["newest"] = NOW - 600
+    await station.load(wait=False)
+    await settle(hass, advance)
+    sensors("rain", 100.6)
+    await advance(70)
+    assert server.records[-1]["fields"] == {"rain": 0.6}
+
+
 async def test_a_thermometer_that_repeats_itself_is_alive(
     hass, server, sensors, station, past, advance
 ):
@@ -322,6 +440,17 @@ async def test_a_dry_spell_longer_than_the_recorder(hass, server, sensors, stati
     assert rain(server) == 0.6
 
 
+async def test_a_quiet_night_then_rain(hass, server, sensors, station, past, advance):
+    """The gauge was there all night: this is this morning's rain, not an unknown day's."""
+    # Midnight in the tests' zone is at 8:00 UTC, four hours before NOW.
+    quiet = [(-60_000 + 600 * i, "rain", 100.0) for i in range(97)]
+    await past([*quiet, (-1000, "rain", 102.0)])
+    server.state["newest"] = NOW - 50_000
+    await station.load(wait=False)
+    await settle(hass, advance)
+    assert rain(server) == 2.0
+
+
 # The clock
 
 
@@ -362,6 +491,33 @@ async def test_a_clock_that_goes_back(hass, server, sensors, station, advance, j
     assert server.values("temperature")[-1] == 3
     assert all(r["time"] <= NOW + 300 for r in server.records)
     assert issues(hass) == {}
+
+
+async def test_a_clock_that_was_behind(hass, server, sensors, station, past, advance, jump):
+    """What is due does not wait for a time that the old clock said."""
+    await past([(-900, "temperature", 5)])
+    server.state["newest"] = NOW - 700
+    jump(-50_000)
+    server.clock_lag = -50_000
+    await station.load(wait=False)
+    await settle(hass, advance, 5)
+    sensors("temperature", 6)
+    await advance(20)
+    jump(50_000)
+    server.clock_lag = 0
+    await advance(120)
+    sensors("temperature", 7)
+    await advance(150)
+    assert server.values("temperature")[-1] == 7
+
+
+async def test_the_daily_look_is_not_the_time_of_the_day(
+    hass, server, sensors, station, advance, jump
+):
+    await station.load()
+    jump(2 * 86_400)
+    await advance(180)
+    assert server.gets == []
 
 
 async def test_a_clock_that_goes_wrong(hass, server, sensors, station, advance, jump, caplog):
@@ -489,3 +645,12 @@ async def test_twins_made_after_a_restart(hass, server, station, advance):
     hass.states.async_set(celsius.entity_id, "11", {"unit_of_measurement": "°C"})
     await advance(90)
     assert server.values("temperature")[-1] == 11
+
+
+async def test_another_new_entity_changes_nothing(hass, server, station, advance):
+    await station.load()
+    er.async_get(hass).async_get_or_create("sensor", "mqtt", "another")
+    before = station.runtime_data
+    await advance(30)
+    await hass.async_block_till_done()
+    assert station.runtime_data is before

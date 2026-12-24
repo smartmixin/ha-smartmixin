@@ -425,3 +425,43 @@ def test_seeds_only_hold_the_counters_that_were_there():
         builder.seed(*seeds)
         builder.observe(see("rain", 105.0, night + 1800))
         assert builder.build(T0 + night + 1900).fields == {"rain": booked}
+
+
+def test_a_gauge_that_was_there_all_night():
+    """Alone in its station, and only heard when it rains."""
+    night = 12 * 3600
+    assert build(see("rain", 100.0, 0), see("rain", 102.0, night), until=night + 60) == [
+        (night, night, {"rain": 2.0})
+    ]
+    # Away meanwhile, even for a moment: nobody knows when it rained.
+    records = build(
+        see("rain", 100.0, 0),
+        see("rain", "unavailable", 60),
+        see("rain", 102.0, night),
+        see("rain", 102.0, night + 1),
+        until=night + 60,
+    )
+    assert [fields for _, _, fields in records] == [{"rain": 0.0}]
+
+
+def test_what_home_assistant_shows_after_the_recorder():
+    """It wins, whatever the recorder last wrote."""
+    builder = RecordBuilder([TEMP, HUM, RAIN], zone=UTC, previous_time=T0)
+    builder.seed(see("temp", 21, -60), see("hum", 50, -60), see("rain", 100.0, -60))
+    builder.catch_up_with(see("temp", "unavailable", 10))
+    builder.catch_up_with(see("hum", 60, 10))
+    builder.catch_up_with(see("rain", 100.4, 10))
+    builder.observe(see("hum", 61, 100))
+    assert builder.build(T0 + 200).fields == {"humidity": 61, "rain": 0.4}
+
+
+def test_a_gauge_that_came_back_is_there_again():
+    night = 12 * 3600
+    records = build(
+        see("rain", 100.0, 0),
+        see("rain", "unavailable", 60),
+        see("rain", 100.0, 120),
+        see("rain", 102.0, night),
+        until=night + 60,
+    )
+    assert [fields for _, _, fields in records] == [{"rain": 0.0}, {"rain": 2.0}]
