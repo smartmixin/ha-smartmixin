@@ -338,7 +338,9 @@ class Uploader:
             self._started_at,
             MAX_AGE_S,
         ):
-            builder.seed(*window.before)
+            if window.before:
+                # The first one only: later, the builder holds a record that is not due yet.
+                builder.seed(*window.before)
             for record in replay(builder, window.seen, window.until):
                 self._queue.append(record)
                 if len(self._queue) % 100 == 0:
