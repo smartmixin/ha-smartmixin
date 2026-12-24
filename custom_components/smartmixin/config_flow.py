@@ -104,7 +104,9 @@ class SmartMixinConfigFlow(SetupScreens, ConfigFlow, domain=DOMAIN):
             check = await self._async_check(user_input[CONF_API_KEY])
             if check.station is not None:
                 data = {CONF_API_KEY: check.key}
-                known = await self.async_set_unique_id(check.station)
+                # Forms left half-way, by a reload of the page, do not stand in the way: Home
+                # Assistant drops them when these are done.
+                known = await self.async_set_unique_id(check.station, raise_on_progress=False)
                 if known is not None:
                     # It takes the new key. Not _abort_if_unique_id_configured: that one does
                     # not reload an entry in error, such as after a refused key.

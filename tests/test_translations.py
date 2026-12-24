@@ -46,7 +46,6 @@ def test_every_end_of_the_forms_has_a_text():
     prefix = "config.abort."
     assert {k.removeprefix(prefix) for k in texts("en") if k.startswith(prefix)} == {
         "already_configured",
-        "already_in_progress",
         "reauth_successful",
         "reconfigure_successful",
     }
@@ -81,5 +80,5 @@ def test_every_choice_has_a_text():
     assert options("place") == {*Place, screens.NOT_SENT, screens.EACH}
     assert options("rain_reset") == {screens.MIDNIGHT, screens.OTHER}
     assert options("gauge") == {screens.NOT_SENT}
-    assert options("reason") == {*Reason, "refused", "other_gauge", "left_out"}
+    assert options("reason") == {*Reason, "refused", "other_gauge", "other_sensor", "left_out"}
     assert options("summary") == {"public", "private", screens.NOT_SENT}

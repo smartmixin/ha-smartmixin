@@ -469,7 +469,14 @@ class SetupScreens(ConfigEntryBaseFlow):
         for source in decision.sources:
             group = "public" if is_public(source.field) else "private"
             parts[group].append(f"{_name(source.field, text)}: {labels[source.entity]}")
-        reasons: dict[str, str] = {entity.id: "left_out" for entity in decision.left_out}
+        contested = {
+            item.entity.id: FIELDS_BY_PLACE[item.kind].get(self._answers.get(item.entity.id, ""))
+            for item in self._proposal.to_place
+        } | {source.entity: source.field for source in self._proposal.known}
+        reasons: dict[str, str] = {
+            entity.id: "other_sensor" if contested.get(entity.id) in self._chosen else "left_out"
+            for entity in decision.left_out
+        }
         reasons |= {item.entity.id: item.reason for item in self._proposal.not_sent}
         for entity_id, reason in (self._refused(decision) | reasons).items():
             parts[NOT_SENT].append(f"{labels[entity_id]}: {text('reason', reason)}")

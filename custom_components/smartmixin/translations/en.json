@@ -103,8 +103,7 @@
     "abort": {
       "already_configured": "This station is already set up. If you entered a new key, it has been saved.",
       "reauth_successful": "The new upload key is in use.",
-      "reconfigure_successful": "The new upload key is in use.",
-      "already_in_progress": "This station is already being set up."
+      "reconfigure_successful": "The new upload key is in use."
     }
   },
   "options": {
@@ -212,7 +211,8 @@
         "already_given": "already given by another sensor",
         "refused": "you chose not to send it",
         "other_gauge": "another rain counter is sent",
-        "left_out": "nothing to send from there, no channel left, or another sensor chosen"
+        "other_sensor": "you chose another sensor",
+        "left_out": "nothing to send from there, or no channel left"
       }
     },
     "field": {

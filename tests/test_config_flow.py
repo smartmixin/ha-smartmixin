@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from homeassistant import config_entries
 from homeassistant.const import CONF_API_KEY
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, UnknownFlow
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -208,12 +208,16 @@ async def test_two_stations(hass, aioclient_mock, server_state, entry):
     assert entry.data == {CONF_API_KEY: KEY}
 
 
-async def test_the_same_station_in_two_windows(hass, aioclient_mock, server_state):
+async def test_starting_again(hass, aioclient_mock, server_state):
+    """After the page was reloaded, the former forms are still there, out of the user's reach."""
     answer(aioclient_mock, body=server_state)
-    first = await submit(hass, await start(hass), KEY)
+    left = await submit(hass, await start(hass), KEY)
     second = await submit(hass, await start(hass), KEY)
-    assert (second["type"], second["reason"]) == (FlowResultType.ABORT, "already_in_progress")
-    assert (await choose(hass, first))["type"] is FlowResultType.CREATE_ENTRY
+    assert (await choose(hass, second))["type"] is FlowResultType.CREATE_ENTRY
+    # And they cannot make a second entry.
+    with pytest.raises(UnknownFlow):
+        await choose(hass, left)
+    assert len(hass.config_entries.async_entries(DOMAIN)) == 1
 
 
 @pytest.fixture(params=["reauth", "reconfigure"])

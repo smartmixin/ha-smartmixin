@@ -323,6 +323,23 @@ async def test_two_sensors_for_one_field(hass, add, device):
     }
 
 
+async def test_the_summary_says_which_sensor_was_left(hass, add, device):
+    gateway, g = device("GW", platform="ecowitt", tempf="temperature")
+    roof, r = device("Roof", "temperature")
+    for chosen, left in ((r["temperature"], "GW tempf"), (g["tempf"], "Roof temperature")):
+        form = await (await (await add()).fill(devices=[gateway, roof])).fill()
+        await (await form.fill(place="outdoor")).fill(sensor=chosen)
+        assert f"{left} (21.3 °C): you chose another sensor" in form.shown["content"]
+
+
+async def test_the_summary_when_a_place_has_no_use(hass, add, device):
+    """The light of a room has no field."""
+    bedroom, _ = device("Bedroom", "temperature", "light")
+    form = await (await (await add()).fill(devices=[bedroom])).fill(place="room")
+    left = "Bedroom light (900 lx): nothing to send from there, or no channel left"
+    assert left in form.shown["content"]
+
+
 async def test_a_brand_smartmixin_already_reads(hass, add, device):
     """The station would be there twice. Said, not refused."""
     netatmo, _ = device("Netatmo", "temperature", platform="netatmo")
