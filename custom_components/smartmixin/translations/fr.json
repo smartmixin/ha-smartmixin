@@ -103,8 +103,7 @@
     "abort": {
       "already_configured": "Cette station est déjà configurée. Si vous avez saisi une nouvelle clé, elle est enregistrée.",
       "reauth_successful": "La nouvelle clé d’envoi est utilisée.",
-      "reconfigure_successful": "La nouvelle clé d’envoi est utilisée.",
-      "already_in_progress": "Cette station est déjà en cours de configuration."
+      "reconfigure_successful": "La nouvelle clé d’envoi est utilisée."
     }
   },
   "options": {
@@ -212,7 +211,8 @@
         "already_given": "déjà donné par un autre capteur",
         "refused": "vous avez choisi de ne pas l’envoyer",
         "other_gauge": "un autre compteur de pluie est envoyé",
-        "left_out": "rien à envoyer depuis cet endroit, plus de canal libre, ou un autre capteur choisi"
+        "other_sensor": "vous avez choisi un autre capteur",
+        "left_out": "rien à envoyer depuis cet endroit, ou plus de canal libre"
       }
     },
     "field": {
