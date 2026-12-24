@@ -30,6 +30,61 @@
         "data_description": {
           "api_key": "24 letters and digits, shown in the station's settings in the SmartMixin app."
         }
+      },
+      "devices": {
+        "title": "Choose the devices to send",
+        "description": "Pick the devices that make up your weather station. The next steps ask where their sensors are.\n\nOnly outdoor measures and lightning are public on SmartMixin. Everything else is visible to you alone.",
+        "data": {
+          "devices": "Devices"
+        }
+      },
+      "already_linked": {
+        "title": "Already on SmartMixin?",
+        "description": "SmartMixin can read {brands} directly from your account there. If that account is linked to SmartMixin, the same station will appear twice.\n\nYou can go on: Home Assistant sends measures more often, and keeps them while the internet is down."
+      },
+      "device": {
+        "title": "{device}",
+        "description": "Where is this device?\n\n{sensors}",
+        "data": {
+          "place": "Place",
+          "pressure": "Pressure"
+        },
+        "data_description": {
+          "place": "Outdoor measures are public on SmartMixin; the others are not.",
+          "pressure": "Weather reports use the relative pressure, brought to sea level: close to 1013 hPa anywhere. The absolute pressure, measured at the station, drops by about 12 hPa for every 100 m of altitude."
+        }
+      },
+      "sensors": {
+        "title": "{device}",
+        "description": "Where is each sensor? Outdoor measures are public on SmartMixin; the others are not."
+      },
+      "rain": {
+        "title": "Rain gauge",
+        "description": "Which counter gives the rain of this station? If a gauge has several, prefer the one that runs for the longest.",
+        "data": {
+          "gauge": "Rain counter"
+        }
+      },
+      "rain_reset": {
+        "title": "Rain gauge",
+        "description": "When does this counter start again from zero?\n\n{gauge}",
+        "data": {
+          "reset": "Starts again"
+        },
+        "data_description": {
+          "reset": "If you do not know, look at its history in Home Assistant."
+        }
+      },
+      "conflict": {
+        "title": "Choose one sensor",
+        "description": "Several sensors give this measure: {measure}. Which one should SmartMixin receive?",
+        "data": {
+          "sensor": "Sensor"
+        }
+      },
+      "summary": {
+        "title": "What will be sent",
+        "description": "{content}"
       }
     },
     "error": {
@@ -40,13 +95,178 @@
       "update_required": "SmartMixin no longer supports this version of the integration. Update it in HACS, then restart Home Assistant.",
       "too_many_attempts": "Too many attempts. Try again in {minutes} min.",
       "service_paused": "SmartMixin has paused uploads for a moment. Try again later.",
-      "cannot_connect": "Could not reach SmartMixin ({error}). Check the internet connection, then try again."
+      "cannot_connect": "Could not reach SmartMixin ({error}). Check the internet connection, then try again.",
+      "no_device": "Choose at least one device.",
+      "no_sensor": "These devices have no sensor that SmartMixin can receive.",
+      "nothing_chosen": "Nothing would be sent. Choose a place for at least one sensor."
     },
     "abort": {
       "already_configured": "This station is already set up. If you entered a new key, it has been saved.",
       "reauth_successful": "The new upload key is in use.",
       "reconfigure_successful": "The new upload key is in use.",
       "already_in_progress": "This station is already being set up."
+    }
+  },
+  "options": {
+    "step": {
+      "devices": {
+        "title": "Choose the devices to send",
+        "description": "Pick the devices that make up your weather station. The next steps ask where their sensors are.\n\nOnly outdoor measures and lightning are public on SmartMixin. Everything else is visible to you alone.",
+        "data": {
+          "devices": "Devices"
+        }
+      },
+      "already_linked": {
+        "title": "Already on SmartMixin?",
+        "description": "SmartMixin can read {brands} directly from your account there. If that account is linked to SmartMixin, the same station will appear twice.\n\nYou can go on: Home Assistant sends measures more often, and keeps them while the internet is down."
+      },
+      "device": {
+        "title": "{device}",
+        "description": "Where is this device?\n\n{sensors}",
+        "data": {
+          "place": "Place",
+          "pressure": "Pressure"
+        },
+        "data_description": {
+          "place": "Outdoor measures are public on SmartMixin; the others are not.",
+          "pressure": "Weather reports use the relative pressure, brought to sea level: close to 1013 hPa anywhere. The absolute pressure, measured at the station, drops by about 12 hPa for every 100 m of altitude."
+        }
+      },
+      "sensors": {
+        "title": "{device}",
+        "description": "Where is each sensor? Outdoor measures are public on SmartMixin; the others are not."
+      },
+      "rain": {
+        "title": "Rain gauge",
+        "description": "Which counter gives the rain of this station? If a gauge has several, prefer the one that runs for the longest.",
+        "data": {
+          "gauge": "Rain counter"
+        }
+      },
+      "rain_reset": {
+        "title": "Rain gauge",
+        "description": "When does this counter start again from zero?\n\n{gauge}",
+        "data": {
+          "reset": "Starts again"
+        },
+        "data_description": {
+          "reset": "If you do not know, look at its history in Home Assistant."
+        }
+      },
+      "conflict": {
+        "title": "Choose one sensor",
+        "description": "Several sensors give this measure: {measure}. Which one should SmartMixin receive?",
+        "data": {
+          "sensor": "Sensor"
+        }
+      },
+      "summary": {
+        "title": "What will be sent",
+        "description": "{content}"
+      }
+    },
+    "error": {
+      "no_device": "Choose at least one device.",
+      "no_sensor": "These devices have no sensor that SmartMixin can receive.",
+      "nothing_chosen": "Nothing would be sent. Choose a place for at least one sensor."
+    }
+  },
+  "selector": {
+    "place": {
+      "options": {
+        "outdoor": "Outdoors (public)",
+        "indoor": "Indoors, main room",
+        "room": "Another room",
+        "soil": "In the ground",
+        "probe": "Pool, freezer or other probe",
+        "sea_level": "Relative, at sea level (public)",
+        "station": "Absolute, at the station (public)",
+        "not_sent": "Do not send",
+        "each": "Its sensors are in several places"
+      }
+    },
+    "gauge": {
+      "options": {
+        "not_sent": "Do not send rain"
+      }
+    },
+    "rain_reset": {
+      "options": {
+        "midnight": "Every day at midnight",
+        "other": "Never, or at another time"
+      }
+    },
+    "summary": {
+      "options": {
+        "public": "Public on SmartMixin",
+        "private": "Visible to you alone",
+        "not_sent": "Not sent"
+      }
+    },
+    "reason": {
+      "options": {
+        "rain_not_a_counter": "not a rain counter",
+        "not_a_measure": "an average, an extreme or a computed value",
+        "wrong_unit": "unknown unit",
+        "no_field": "not stored by SmartMixin",
+        "already_given": "already given by another sensor",
+        "refused": "you chose not to send it",
+        "other_gauge": "another rain counter is sent",
+        "left_out": "nothing to send from there, no channel left, or another sensor chosen"
+      }
+    },
+    "field": {
+      "options": {
+        "temperature": "Outdoor temperature",
+        "humidity": "Outdoor humidity",
+        "dewpoint": "Dew point",
+        "heat_index": "Heat index",
+        "wind_chill": "Wind chill",
+        "humidex": "Humidex",
+        "apparent_temperature": "Apparent temperature",
+        "pressure_sea_level": "Relative pressure (sea level)",
+        "pressure_station": "Absolute pressure (station)",
+        "wind_speed": "Wind speed",
+        "wind_dir": "Wind direction",
+        "wind_gust": "Wind gust",
+        "wind_gust_dir": "Gust direction",
+        "solar_radiation": "Solar radiation",
+        "illuminance": "Outdoor light",
+        "uv": "UV index",
+        "rain": "Rain",
+        "rain_rate": "Rain rate",
+        "et": "Evapotranspiration",
+        "lightning_strike_count": "Lightning strikes",
+        "lightning_distance": "Lightning distance",
+        "lightning_last_distance": "Distance of the last strike",
+        "lightning_last_time": "Time of the last strike",
+        "pm1_0": "Outdoor PM1",
+        "pm2_5": "Outdoor PM2.5",
+        "pm10_0": "Outdoor PM10",
+        "co2": "Outdoor CO₂",
+        "indoor_co2": "Indoor CO₂",
+        "indoor_temperature": "Indoor temperature",
+        "indoor_humidity": "Indoor humidity",
+        "indoor_dewpoint": "Indoor dew point",
+        "aqi_combo_co2": "Air quality sensor: CO₂",
+        "aqi_combo_pm1_0": "Air quality sensor: PM1",
+        "aqi_combo_pm2_5": "Air quality sensor: PM2.5",
+        "aqi_combo_pm4_0": "Air quality sensor: PM4",
+        "aqi_combo_pm10_0": "Air quality sensor: PM10",
+        "aqi_combo_temperature": "Air quality sensor: temperature",
+        "aqi_combo_humidity": "Air quality sensor: humidity",
+        "temp_humidity_temperature": "Room {n}: temperature",
+        "temp_humidity_humidity": "Room {n}: humidity",
+        "probe_temperature": "Probe {n}: temperature",
+        "soil_temperature": "Soil {n}: temperature",
+        "soil_moisture_pct": "Soil {n}: moisture",
+        "soil_moisture_cb": "Soil {n}: tension",
+        "leaf_wetness_pct": "Leaf {n}: wetness",
+        "leaf_wetness_index": "Leaf {n}: wetness index",
+        "leaf_temperature": "Leaf {n}: temperature",
+        "pm25": "PM2.5, sensor {n}",
+        "leak": "Water leak {n}"
+      }
     }
   },
   "exceptions": {

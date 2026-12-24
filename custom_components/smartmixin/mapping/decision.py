@@ -13,6 +13,8 @@ from .entities import Entity
 from .generic import FIELDS_BY_PLACE, channel_in, name_without_measure
 from .model import Conflict, Decision, Kind, Place, Placeable, Proposal, Rain
 
+_ORDER: Final = {field: index for index, field in enumerate(contract.FIELDS)}
+
 
 def _family(template: str) -> str:
     """``temp_humidity_{n}_temperature`` and ``temp_humidity_{n}_humidity`` share channels."""
@@ -95,7 +97,7 @@ def decide(
         fields[template.format(n=n)] = item.entity
 
     conflicts = []
-    for field, entities in claims.items():
+    for field, entities in sorted(claims.items(), key=lambda claim: _ORDER[claim[0]]):
         answer = [entity for entity in entities if entity.id == chosen.get(field)]
         winners = answer or entities
         if len(winners) > 1:

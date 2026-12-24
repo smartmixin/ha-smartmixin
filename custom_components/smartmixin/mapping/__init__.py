@@ -14,7 +14,7 @@ from dataclasses import replace
 from ..builder import Source
 from . import ecowitt, generic
 from .decision import decide
-from .entities import Entity, entities_of_devices
+from .entities import Entity, current_devices, entities_of_devices
 from .model import (
     Conflict,
     Decision,
@@ -38,6 +38,7 @@ __all__ = [
     "Proposal",
     "Rain",
     "Reason",
+    "current_devices",
     "decide",
     "entities_of_devices",
     "propose",

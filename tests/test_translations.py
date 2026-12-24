@@ -58,3 +58,28 @@ def test_every_exception_has_a_text():
     texts_there = {k.split(".")[1] for k in texts("en") if k.startswith("exceptions.")}
     assert texts_there == {*REFUSALS, "other_station"}
     assert set(REFUSALS) > NEEDS_THE_USER
+
+
+def test_the_options_say_the_same_as_the_setup():
+    """The same screens, but Home Assistant reads their texts in two places."""
+    for language in LANGUAGES:
+        both = texts(language)
+        options = {k: v for k, v in both.items() if k.startswith("options.")}
+        assert options
+        for key, text in options.items():
+            assert both[key.replace("options.", "config.", 1)] == text
+
+
+def test_every_choice_has_a_text():
+    from custom_components.smartmixin import setup_screens as screens
+    from custom_components.smartmixin.mapping import Place, Reason
+
+    def options(group):
+        prefix = f"selector.{group}.options."
+        return {k.removeprefix(prefix) for k in texts("en") if k.startswith(prefix)}
+
+    assert options("place") == {*Place, screens.NOT_SENT, screens.EACH}
+    assert options("rain_reset") == {screens.MIDNIGHT, screens.OTHER}
+    assert options("gauge") == {screens.NOT_SENT}
+    assert options("reason") == {*Reason, "refused", "other_gauge", "left_out"}
+    assert options("summary") == {"public", "private", screens.NOT_SENT}

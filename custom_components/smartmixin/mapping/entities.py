@@ -12,6 +12,7 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 DOMAINS = (Platform.SENSOR, Platform.BINARY_SENSOR)
@@ -64,6 +65,26 @@ def _entity(hass: HomeAssistant, entry: er.RegistryEntry) -> Entity:
         diagnostic=entry.entity_category is not None,
         value=value,
     )
+
+
+@callback
+def current_devices(hass: HomeAssistant, device_ids: Iterable[str]) -> list[str]:
+    """The devices that hold the sensors of these. Home Assistant 2026.8 gave new ids to those
+    that several integrations shared: the former id still finds the sensors, but these say the
+    new ones. Since 2026.10, a device may also have child devices with sensors of their own."""
+    registry, entities = dr.async_get(hass), er.async_get(hass)
+    children_of = getattr(dr, "async_entries_for_parent_device", None)
+    current: dict[str, None] = {}
+    for device_id in device_ids:
+        if registry.async_get(device_id) is None:
+            continue
+        found = er.async_entries_for_device(entities, device_id, include_disabled_entities=True)
+        ids = {entry.device_id: None for entry in found if entry.device_id} or {device_id: None}
+        for i in ids:
+            current[i] = None
+            if children_of is not None:
+                current |= {child.id: None for child in children_of(registry, i)}
+    return list(current)
 
 
 @callback
