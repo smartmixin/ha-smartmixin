@@ -10,6 +10,22 @@ Status: in development, not usable yet. License: MIT (see `LICENSE`).
 - Home Assistant 2026.3 or later, with the recorder enabled (it is by default).
 - A SmartMixin push station and its upload key.
 
+## Setup
+
+Settings → Devices & services → Add integration → SmartMixin.
+
+1. **Upload key:** add a push station in the SmartMixin app, and copy its upload key.
+2. **Devices:** those that make up the station. Ecowitt gateways (Home Assistant's `ecowitt`
+   integration) are recognised; nothing more to say about their sensors.
+3. **Places:** where the other sensors are: outdoors, indoors, another room, in the ground...
+4. **Rain gauge:** which counter, and when it starts again from zero.
+5. **Summary:** what will be public, what only you will see, and what is not sent, with the
+   reason.
+
+**Only outdoor measures and lightning are public on SmartMixin**, as for its other push
+stations. A sensor without a place is never sent. "Configure" shows the same steps again, with
+your answers; the channels of the rooms and probes do not change.
+
 ## Development
 
 ```sh

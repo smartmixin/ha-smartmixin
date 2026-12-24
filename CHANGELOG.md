@@ -14,3 +14,5 @@ First beta.
   hassfest, HACS validation) and a vendored copy of the SmartMixin server contract.
 - Release on a tag; SmartMixin icons.
 - Set up a station with its upload key, and replace that key. English and French.
+- Choose the devices, the place of their sensors and the rain gauge, with a summary of what
+  will be public.

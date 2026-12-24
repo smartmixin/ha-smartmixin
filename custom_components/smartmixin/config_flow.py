@@ -1,4 +1,4 @@
-"""Adding a station with its upload key, and replacing that key."""
+"""Adding a station with its upload key, replacing that key, and changing what is sent."""
 
 from __future__ import annotations
 
@@ -6,8 +6,15 @@ from collections.abc import Mapping
 from typing import Any, Final, NamedTuple
 
 import voluptuous as vol
-from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+    OptionsFlowWithReload,
+)
 from homeassistant.const import CONF_API_KEY
+from homeassistant.core import callback
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
 
 from . import async_create_client
@@ -15,9 +22,10 @@ from .api import InvalidServerUrlError
 from .const import DOMAIN, SERVER_URL_ENV
 from .keys import canonicalize_key, key_prefix
 from .refusals import REFUSALS, explain
+from .setup_screens import SCREEN_ERRORS, SetupScreens
 
 # Each has its text in translations/.
-ERRORS: Final = ("invalid_key", "other_station", *REFUSALS)
+ERRORS: Final = ("invalid_key", "other_station", *REFUSALS, *SCREEN_ERRORS)
 
 KEY_SCHEMA: Final = vol.Schema(
     {
@@ -41,10 +49,17 @@ def _cannot_connect(error: str) -> KeyCheck:
     return KeyCheck(errors={"base": "cannot_connect"}, placeholders={"error": error})
 
 
-class SmartMixinConfigFlow(ConfigFlow, domain=DOMAIN):
+class SmartMixinConfigFlow(SetupScreens, ConfigFlow, domain=DOMAIN):
     """One entry per station; its unique id is the station's, not its key's."""
 
     VERSION = 1
+
+    _data: dict[str, Any]
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        return SmartMixinOptionsFlow()
 
     async def _async_check(self, typed: str, expected_station: str | None = None) -> KeyCheck:
         # The app shows the key in groups of four.
@@ -96,8 +111,13 @@ class SmartMixinConfigFlow(ConfigFlow, domain=DOMAIN):
                     return self.async_update_reload_and_abort(
                         known, data_updates=data, reason="already_configured"
                     )
-                return self.async_create_entry(title="SmartMixin", data=data)
+                self._data = data
+                self._begin({})
+                return await self.async_step_devices()
         return self._show("user", check)
+
+    async def _async_store(self, options: dict[str, Any]) -> ConfigFlowResult:
+        return self.async_create_entry(title="SmartMixin", data=self._data, options=options)
 
     async def _async_replace_key(
         self, step_id: str, entry: ConfigEntry, user_input: dict[str, Any] | None
@@ -125,3 +145,14 @@ class SmartMixinConfigFlow(ConfigFlow, domain=DOMAIN):
         return await self._async_replace_key(
             "reconfigure", self._get_reconfigure_entry(), user_input
         )
+
+
+class SmartMixinOptionsFlow(SetupScreens, OptionsFlowWithReload):
+    """What the station sends, again, with the former answers."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        self._begin(self.config_entry.options)
+        return await self.async_step_devices()
+
+    async def _async_store(self, options: dict[str, Any]) -> ConfigFlowResult:
+        return self.async_create_entry(data=options)

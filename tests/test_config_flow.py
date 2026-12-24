@@ -6,6 +6,8 @@ import pytest
 from homeassistant import config_entries
 from homeassistant.const import CONF_API_KEY
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smartmixin import contract
@@ -42,6 +44,29 @@ async def submit(hass, result, key):
     return result
 
 
+async def choose(hass, result):
+    """The rest of the setup, in its shortest form (test_setup_screens.py has the others)."""
+    assert result["step_id"] == "devices"
+    owner = MockConfigEntry(domain="mqtt")
+    owner.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=owner.entry_id, identifiers={("mqtt", "garden")}, name="Garden"
+    )
+    er.async_get(hass).async_get_or_create(
+        "sensor",
+        "mqtt",
+        "garden",
+        config_entry=owner,
+        device_id=device.id,
+        original_device_class="temperature",
+        unit_of_measurement="°C",
+    )
+    for answers in ({"devices": [device.id]}, {"place": "outdoor"}, {}):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], answers)
+    await hass.async_block_till_done()
+    return result
+
+
 @pytest.fixture
 def entry(hass):
     entry = MockConfigEntry(
@@ -54,6 +79,7 @@ def entry(hass):
 async def test_add_a_station(hass, aioclient_mock, server_state):
     answer(aioclient_mock, body=server_state)
     result = await submit(hass, await start(hass), f" {KEY.upper()} ")
+    result = await choose(hass, result)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "SmartMixin"
     # Stored as the server knows it, whatever was typed.
@@ -69,8 +95,8 @@ async def test_the_key_as_the_app_shows_it(hass, aioclient_mock, server_state, s
     answer(aioclient_mock, body=server_state)
     typed = separator.join(KEY[i : i + 4] for i in range(0, 24, 4))
     result = await submit(hass, await start(hass), typed)
-    assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == {CONF_API_KEY: KEY}
+    assert result["step_id"] == "devices"
+    assert sent_keys(aioclient_mock) == [f"Bearer {KEY}"]
 
 
 async def test_the_key_is_not_shown_while_typing(hass):
@@ -120,7 +146,7 @@ async def test_refusals_are_explained_and_can_be_retried(
     # The same form accepts the next attempt.
     answer(aioclient_mock, body=server_state)
     result = await submit(hass, result, KEY)
-    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["step_id"] == "devices"
 
 
 async def test_no_connection(hass, aioclient_mock):
@@ -177,9 +203,17 @@ async def test_adding_a_station_whose_key_was_refused(hass, aioclient_mock, serv
 
 async def test_two_stations(hass, aioclient_mock, server_state, entry):
     answer(aioclient_mock, body=server_state | {"station": "psh_9z8y7x6w5v"})
-    result = await submit(hass, await start(hass), OTHER_KEY)
+    result = await choose(hass, await submit(hass, await start(hass), OTHER_KEY))
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.data == {CONF_API_KEY: KEY}
+
+
+async def test_the_same_station_in_two_windows(hass, aioclient_mock, server_state):
+    answer(aioclient_mock, body=server_state)
+    first = await submit(hass, await start(hass), KEY)
+    second = await submit(hass, await start(hass), KEY)
+    assert (second["type"], second["reason"]) == (FlowResultType.ABORT, "already_in_progress")
+    assert (await choose(hass, first))["type"] is FlowResultType.CREATE_ENTRY
 
 
 @pytest.fixture(params=["reauth", "reconfigure"])

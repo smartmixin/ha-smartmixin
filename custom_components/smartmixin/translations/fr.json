@@ -30,6 +30,62 @@
         "data_description": {
           "api_key": "24 lettres et chiffres, affichés dans les réglages de la station dans l’app SmartMixin."
         }
+      },
+      "devices": {
+        "title": "Choisir les appareils à envoyer",
+        "description": "Choisissez les appareils qui composent votre station météo. Les étapes suivantes demandent où se trouvent leurs capteurs.\n\nSeules les mesures extérieures et la foudre sont publiques sur SmartMixin. Vous êtes seul à voir le reste.",
+        "data": {
+          "devices": "Appareils"
+        }
+      },
+      "already_linked": {
+        "title": "Déjà sur SmartMixin ?",
+        "description": "SmartMixin peut lire cette marque directement depuis votre compte : {brands}. Si vous l’y avez connectée, la même station apparaîtra deux fois.\n\nVous pouvez continuer : Home Assistant envoie les mesures plus souvent, et les garde pendant une coupure d’Internet."
+      },
+      "device": {
+        "title": "{device}",
+        "description": "Où se trouve cet appareil ?\n\n{sensors}",
+        "data": {
+          "place": "Emplacement",
+          "pressure": "Pression"
+        },
+        "data_description": {
+          "place": "Les mesures extérieures sont publiques sur SmartMixin, les autres non.",
+          "pressure": "La météo utilise la pression au niveau de la mer, proche de 1013 hPa partout. La pression à la station baisse d’environ 12 hPa tous les 100 m d’altitude."
+        }
+      },
+      "sensors": {
+        "title": "{device}",
+        "description": "Où se trouve chaque capteur ? Les mesures extérieures sont publiques sur SmartMixin, les autres non."
+      },
+      "rain": {
+        "title": "Pluviomètre",
+        "description": "Quel compteur donne la pluie de cette station ? Si un pluviomètre en a plusieurs, préférez celui qui compte le plus longtemps.",
+        "data": {
+          "gauge": "Compteur de pluie"
+        }
+      },
+      "rain_reset": {
+        "title": "Pluviomètre",
+        "description": "Quand ce compteur repart-il de zéro ?\n\n{gauge}",
+        "data": {
+          "reset": "Remise à zéro"
+        },
+        "data_description": {
+          "reset": "Si vous ne savez pas, regardez son historique dans Home Assistant."
+        }
+      },
+      "conflict": {
+        "title": "Choisir un capteur",
+        "description": "Plusieurs capteurs donnent la même mesure. Lequel envoyer à SmartMixin ?",
+        "data": {
+          "measure": "Mesure",
+          "sensor": "Capteur"
+        }
+      },
+      "summary": {
+        "title": "Ce qui sera envoyé",
+        "description": "{content}"
       }
     },
     "error": {
@@ -40,13 +96,177 @@
       "update_required": "SmartMixin ne prend plus en charge cette version de l’intégration. Mettez-la à jour dans HACS, puis redémarrez Home Assistant.",
       "too_many_attempts": "Trop de tentatives. Réessayez dans {minutes} min.",
       "service_paused": "SmartMixin a suspendu les envois pour le moment. Réessayez plus tard.",
-      "cannot_connect": "Impossible de joindre SmartMixin ({error}). Vérifiez la connexion Internet, puis réessayez."
+      "cannot_connect": "Impossible de joindre SmartMixin ({error}). Vérifiez la connexion Internet, puis réessayez.",
+      "no_device": "Choisissez au moins un appareil.",
+      "no_sensor": "Ces appareils n’ont aucun capteur que SmartMixin peut recevoir.",
+      "nothing_chosen": "Rien ne serait envoyé. Choisissez un emplacement pour au moins un capteur."
     },
     "abort": {
       "already_configured": "Cette station est déjà configurée. Si vous avez saisi une nouvelle clé, elle est enregistrée.",
       "reauth_successful": "La nouvelle clé d’envoi est utilisée.",
       "reconfigure_successful": "La nouvelle clé d’envoi est utilisée.",
       "already_in_progress": "Cette station est déjà en cours de configuration."
+    }
+  },
+  "options": {
+    "step": {
+      "devices": {
+        "title": "Choisir les appareils à envoyer",
+        "description": "Choisissez les appareils qui composent votre station météo. Les étapes suivantes demandent où se trouvent leurs capteurs.\n\nSeules les mesures extérieures et la foudre sont publiques sur SmartMixin. Vous êtes seul à voir le reste.",
+        "data": {
+          "devices": "Appareils"
+        }
+      },
+      "already_linked": {
+        "title": "Déjà sur SmartMixin ?",
+        "description": "SmartMixin peut lire cette marque directement depuis votre compte : {brands}. Si vous l’y avez connectée, la même station apparaîtra deux fois.\n\nVous pouvez continuer : Home Assistant envoie les mesures plus souvent, et les garde pendant une coupure d’Internet."
+      },
+      "device": {
+        "title": "{device}",
+        "description": "Où se trouve cet appareil ?\n\n{sensors}",
+        "data": {
+          "place": "Emplacement",
+          "pressure": "Pression"
+        },
+        "data_description": {
+          "place": "Les mesures extérieures sont publiques sur SmartMixin, les autres non.",
+          "pressure": "La météo utilise la pression au niveau de la mer, proche de 1013 hPa partout. La pression à la station baisse d’environ 12 hPa tous les 100 m d’altitude."
+        }
+      },
+      "sensors": {
+        "title": "{device}",
+        "description": "Où se trouve chaque capteur ? Les mesures extérieures sont publiques sur SmartMixin, les autres non."
+      },
+      "rain": {
+        "title": "Pluviomètre",
+        "description": "Quel compteur donne la pluie de cette station ? Si un pluviomètre en a plusieurs, préférez celui qui compte le plus longtemps.",
+        "data": {
+          "gauge": "Compteur de pluie"
+        }
+      },
+      "rain_reset": {
+        "title": "Pluviomètre",
+        "description": "Quand ce compteur repart-il de zéro ?\n\n{gauge}",
+        "data": {
+          "reset": "Remise à zéro"
+        },
+        "data_description": {
+          "reset": "Si vous ne savez pas, regardez son historique dans Home Assistant."
+        }
+      },
+      "conflict": {
+        "title": "Choisir un capteur",
+        "description": "Plusieurs capteurs donnent la même mesure. Lequel envoyer à SmartMixin ?",
+        "data": {
+          "measure": "Mesure",
+          "sensor": "Capteur"
+        }
+      },
+      "summary": {
+        "title": "Ce qui sera envoyé",
+        "description": "{content}"
+      }
+    },
+    "error": {
+      "no_device": "Choisissez au moins un appareil.",
+      "no_sensor": "Ces appareils n’ont aucun capteur que SmartMixin peut recevoir.",
+      "nothing_chosen": "Rien ne serait envoyé. Choisissez un emplacement pour au moins un capteur."
+    }
+  },
+  "selector": {
+    "place": {
+      "options": {
+        "outdoor": "Dehors (public)",
+        "indoor": "À l’intérieur, pièce principale",
+        "room": "Une autre pièce",
+        "soil": "Dans le sol",
+        "probe": "Piscine, congélateur ou autre sonde",
+        "sea_level": "Pression au niveau de la mer (public)",
+        "station": "Pression à la station (public)",
+        "not_sent": "Ne pas envoyer",
+        "each": "Ses capteurs sont à plusieurs endroits"
+      }
+    },
+    "gauge": {
+      "options": {
+        "not_sent": "Ne pas envoyer la pluie"
+      }
+    },
+    "rain_reset": {
+      "options": {
+        "midnight": "Tous les jours à minuit",
+        "other": "Jamais, ou à un autre moment"
+      }
+    },
+    "summary": {
+      "options": {
+        "public": "Public sur SmartMixin",
+        "private": "Visible par vous seul",
+        "not_sent": "Pas envoyé"
+      }
+    },
+    "reason": {
+      "options": {
+        "rain_not_a_counter": "n’est pas un compteur de pluie",
+        "not_a_measure": "une moyenne, un extrême ou une valeur calculée",
+        "wrong_unit": "unité inconnue",
+        "no_field": "pas enregistré par SmartMixin",
+        "already_given": "déjà donné par un autre capteur",
+        "left_out": "rien à envoyer depuis cet endroit, plus de canal libre, ou un autre capteur choisi"
+      }
+    },
+    "field": {
+      "options": {
+        "temperature": "Température extérieure",
+        "humidity": "Humidité extérieure",
+        "dewpoint": "Point de rosée",
+        "heat_index": "Indice de chaleur",
+        "wind_chill": "Refroidissement éolien",
+        "humidex": "Humidex",
+        "apparent_temperature": "Température ressentie",
+        "pressure_sea_level": "Pression au niveau de la mer",
+        "pressure_station": "Pression à la station",
+        "wind_speed": "Vitesse du vent",
+        "wind_dir": "Direction du vent",
+        "wind_gust": "Rafale",
+        "wind_gust_dir": "Direction de la rafale",
+        "solar_radiation": "Rayonnement solaire",
+        "illuminance": "Luminosité extérieure",
+        "uv": "Indice UV",
+        "rain": "Pluie",
+        "rain_rate": "Intensité de la pluie",
+        "et": "Évapotranspiration",
+        "lightning_strike_count": "Impacts de foudre",
+        "lightning_distance": "Distance de la foudre",
+        "lightning_last_distance": "Distance du dernier impact",
+        "lightning_last_time": "Heure du dernier impact",
+        "pm1_0": "PM1 extérieures",
+        "pm2_5": "PM2.5 extérieures",
+        "pm10_0": "PM10 extérieures",
+        "co2": "CO₂ extérieur",
+        "indoor_co2": "CO₂ intérieur",
+        "indoor_temperature": "Température intérieure",
+        "indoor_humidity": "Humidité intérieure",
+        "indoor_dewpoint": "Point de rosée intérieur",
+        "aqi_combo_co2": "Capteur de qualité de l’air : CO₂",
+        "aqi_combo_pm1_0": "Capteur de qualité de l’air : PM1",
+        "aqi_combo_pm2_5": "Capteur de qualité de l’air : PM2.5",
+        "aqi_combo_pm4_0": "Capteur de qualité de l’air : PM4",
+        "aqi_combo_pm10_0": "Capteur de qualité de l’air : PM10",
+        "aqi_combo_temperature": "Capteur de qualité de l’air : température",
+        "aqi_combo_humidity": "Capteur de qualité de l’air : humidité",
+        "temp_humidity_temperature": "Pièce {n} : température",
+        "temp_humidity_humidity": "Pièce {n} : humidité",
+        "probe_temperature": "Sonde {n} : température",
+        "soil_temperature": "Sol {n} : température",
+        "soil_moisture_pct": "Sol {n} : humidité",
+        "soil_moisture_cb": "Sol {n} : tension",
+        "leaf_wetness_pct": "Feuille {n} : humectation",
+        "leaf_wetness_index": "Feuille {n} : indice d’humectation",
+        "leaf_temperature": "Feuille {n} : température",
+        "pm25": "PM2.5, capteur {n}",
+        "leak": "Fuite d’eau {n}"
+      }
     }
   },
   "exceptions": {
