@@ -82,3 +82,10 @@ def test_every_choice_has_a_text():
     assert options("gauge") == {screens.NOT_SENT}
     assert options("reason") == {*Reason, "refused", "other_gauge", "other_sensor", "left_out"}
     assert options("summary") == {"public", "private", screens.NOT_SENT}
+
+
+def test_every_issue_has_a_text():
+    from custom_components.smartmixin.repairs import ISSUES
+
+    keys = {k.split(".")[1] for k in texts("en") if k.startswith("issues.")}
+    assert keys == set(ISSUES)

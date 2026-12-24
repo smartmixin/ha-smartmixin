@@ -26,9 +26,9 @@ from homeassistant.helpers.selector import (
 from homeassistant.helpers.translation import async_get_translations
 from homeassistant.util.unit_system import METRIC_SYSTEM
 
-from .builder import Source
 from .const import DOMAIN
 from .mapping import (
+    CONF_SOURCES,
     Decision,
     Entity,
     Kind,
@@ -40,11 +40,11 @@ from .mapping import (
     decide,
     entities_of_devices,
     propose,
+    sources_of,
 )
 from .mapping.generic import DEVICE_CLASSES, FIELDS_BY_PLACE
 
 # In the options of an entry.
-CONF_SOURCES: Final = "sources"
 CONF_DEVICES: Final = "devices"
 CONF_PLACES: Final = "places"
 CONF_CHOSEN: Final = "chosen"
@@ -84,10 +84,6 @@ def field_label_key(field: str) -> tuple[str, int | None]:
     if match := _CHANNEL.fullmatch(field):
         return match.group(1) + match.group(3), int(match.group(2))
     return field, None
-
-
-def sources_of(options: Mapping[str, Any]) -> list[Source]:
-    return [Source(**source) for source in options.get(CONF_SOURCES, ())]
 
 
 def _name(field: str, text: Texts) -> str:

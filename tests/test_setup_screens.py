@@ -17,8 +17,9 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.smartmixin import contract
 from custom_components.smartmixin.builder import Source
 from custom_components.smartmixin.const import DOMAIN
+from custom_components.smartmixin.mapping import sources_of
 from custom_components.smartmixin.mapping.generic import _BY_DEVICE_CLASS
-from custom_components.smartmixin.setup_screens import field_label_key, is_public, sources_of
+from custom_components.smartmixin.setup_screens import field_label_key, is_public
 
 from .conftest import KEY, LOADS_THE_INTEGRATION, STATION
 from .test_translations import texts

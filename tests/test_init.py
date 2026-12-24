@@ -8,8 +8,8 @@ from homeassistant.const import CONF_API_KEY
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smartmixin import contract
-from custom_components.smartmixin.api import SmartMixinClient
 from custom_components.smartmixin.const import DOMAIN
+from custom_components.smartmixin.uploader import Uploader
 
 from .conftest import KEY, LOADS_THE_INTEGRATION, STATION
 from .test_manifest import MANIFEST
@@ -33,9 +33,9 @@ async def test_load_and_unload(hass, aioclient_mock, server_state, entry):
     aioclient_mock.get(contract.STATE_URL, json=server_state)
     await setup(hass, entry)
     assert entry.state is ConfigEntryState.LOADED
-    assert isinstance(entry.runtime_data, SmartMixinClient)
-    (call,) = aioclient_mock.mock_calls
-    assert call[3]["User-Agent"].startswith(f"ha-smartmixin/{MANIFEST['version']} homeassistant/")
+    assert isinstance(entry.runtime_data, Uploader)
+    agent = aioclient_mock.mock_calls[0][3]["User-Agent"]
+    assert agent.startswith(f"ha-smartmixin/{MANIFEST['version']} homeassistant/")
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert entry.state is ConfigEntryState.NOT_LOADED
 
