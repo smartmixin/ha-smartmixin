@@ -3,12 +3,20 @@
 A [Home Assistant](https://www.home-assistant.io) integration that uploads your weather
 station's sensors to a [SmartMixin](https://smartmixin.io) push station.
 
-Status: in development, not usable yet. License: MIT (see `LICENSE`).
+Status: beta. License: MIT (see `LICENSE`).
 
 ## Requirements
 
 - Home Assistant 2026.3 or later, with the recorder enabled (it is by default).
 - A SmartMixin push station and its upload key.
+
+## Installation
+
+With [HACS](https://hacs.xyz):
+
+1. HACS → the three dots, top right → Custom repositories.
+2. Repository `https://github.com/smartmixin/ha-smartmixin`, type Integration, then Add.
+3. Open SmartMixin in HACS, download it, and restart Home Assistant.
 
 ## Setup
 
