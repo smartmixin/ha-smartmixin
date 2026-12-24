@@ -401,3 +401,27 @@ def test_reproduces_the_golden_request(name):
             seen.append(Observation(record["time"] - 0.4, field, str(value), units[field]))
     built = [r.to_json() for r in replay(builder, seen, records[-1]["time"] + 100)]
     assert built == records
+
+
+def test_a_counter_whose_new_state_the_recorder_missed():
+    """Home Assistant started again: the counter was away, and now shows more."""
+    builder = RecordBuilder([TEMP, RAIN], zone=UTC, previous_time=T0)
+    builder.seed(see("rain", 100.0, -60))
+    builder.observe(see("rain", "unavailable", 100))
+    builder.catch_up_with(see("rain", 100.6, 200))
+    builder.observe(see("temp", 5, 300))
+    record = builder.build(T0 + 400)
+    assert record.fields == {"temperature": 5, "rain": 0.6}
+
+
+def test_seeds_only_hold_the_counters_that_were_there():
+    """The last value of a counter that was away is not where it was at the start."""
+    night = 12 * 3600
+    for was_there, booked in ((True, 5.0), (False, 0.0)):
+        builder = RecordBuilder([RAIN], zone=UTC, previous_time=T0 + night)
+        seeds = [see("rain", 100.0, 0)]
+        if not was_there:
+            seeds.append(see("rain", "unavailable", 60))
+        builder.seed(*seeds)
+        builder.observe(see("rain", 105.0, night + 1800))
+        assert builder.build(T0 + night + 1900).fields == {"rain": booked}

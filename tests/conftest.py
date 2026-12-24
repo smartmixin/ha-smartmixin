@@ -6,8 +6,18 @@ import logging
 from typing import Any
 
 import pytest
+from homeassistant.components.recorder.pool import MutexPool, StaticPool
 
 pytest_plugins = ["tests.conftest_uploads"]
+
+if "dispose" not in vars(MutexPool):
+    # As Home Assistant does since: the tests' database is one connection in memory, and closing
+    # it while another thread reads crashes Python. A real one has a connection by thread.
+    def _dispose(self: MutexPool) -> None:
+        with MutexPool.pool_lock:
+            StaticPool.dispose(self)
+
+    MutexPool.dispose = _dispose
 
 # For the tests that load the integration. The recorder, which it depends on, must be set up
 # before ``hass``: hence first in the list.

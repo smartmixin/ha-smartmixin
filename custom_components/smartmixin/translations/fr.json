@@ -320,6 +320,10 @@
     "not_recorded": {
       "title": "Des capteurs que l’enregistreur ne garde pas",
       "description": "{name} envoie ces capteurs, mais l’enregistreur de Home Assistant est réglé pour ne pas les garder : {entities}. Ce qu’ils mesurent pendant un redémarrage ou une coupure d’Internet est perdu. Pour l’éviter, retirez-les des exclusions de l’enregistreur (recorder) dans configuration.yaml."
+    },
+    "history": {
+      "title": "L’historique est illisible",
+      "description": "SmartMixin n’arrive pas à lire l’enregistreur de Home Assistant ({error}) : les envois de {name} attendent. Vérifiez l’espace disque et la base de données de l’enregistreur dans le journal de Home Assistant. Les envois reprendront tout seuls."
     }
   }
 }

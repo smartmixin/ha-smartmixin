@@ -45,7 +45,8 @@ from homeassistant.helpers.event import (
 from .api import Action, ActionKind, Outcome, ServerState, SmartMixinClient
 from .builder import Observation, Record, RecordBuilder, Source, replay
 from .contract import FIELDS
-from .history import async_read
+from .history import Current, async_read
+from .mapping import follow_twins, sources_of
 from .refusals import explain
 from .repairs import clear_issues, set_issue
 from .wire import encode_batches
@@ -63,11 +64,21 @@ BACKOFF_MAX_S: Final = 1800
 STATE_REFRESH_S: Final = 24 * 3600
 STATE_RETRY_S: Final = 3600
 CLOCK_TOLERANCE_S: Final = 300
+# A gateway's new entities come one after the other.
+NEW_ENTITIES_S: Final = 10
+# Failures of the database in a row before it is the user's business.
+ERRORS_BEFORE_ISSUE: Final = 3
 
 
 def spread(entry_id: str, interval: int) -> int:
     """When in the interval this installation uploads: not all of them at once."""
     return int.from_bytes(hashlib.sha256(entry_id.encode()).digest()[:4]) % interval
+
+
+def _backoff(failures: int) -> int:
+    """Less and less often, and not all installations at once."""
+    wait = min(BACKOFF_START_S * 2 ** min(failures - 1, 10), BACKOFF_MAX_S)
+    return int(wait * random.uniform(1, 1.25))
 
 
 class Uploader:
@@ -95,12 +106,17 @@ class Uploader:
         self._builder: RecordBuilder | None = None
         # What is seen while there is no builder yet.
         self._waiting: list[Observation] = []
-        self._already_there: list[Observation] = []
+        self._current: dict[str, Current] = {}
         self._queue: deque[Record] = deque()
         self._is_full = False
         self._max_records = 0
         self._failures = 0
+        self._is_post_refused = False
+        self._errors = 0
+        self._clock_is_wrong = False
+        self._noted_units: dict[str, str | None] = {}
         self._cancel_timer: CALLBACK_TYPE | None = None
+        self._cancel_new_entities: CALLBACK_TYPE | None = None
         self._unsubscribe: list[CALLBACK_TYPE] = []
 
     # Listening, in the event loop
@@ -115,6 +131,7 @@ class Uploader:
             async_track_entity_registry_updated_event(
                 self._hass, entity_ids, self._on_registry_update
             ),
+            self._hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, self._on_new_entity),
         ]
         self._entry.async_on_unload(self._stop)
         self._note("missing_entities", self._missing > 0, count=str(self._missing))
@@ -127,6 +144,8 @@ class Uploader:
         for unsubscribe in self._unsubscribe:
             unsubscribe()
         self._stop_timer()
+        if self._cancel_new_entities is not None:
+            self._cancel_new_entities()
         clear_issues(self._hass, self._entry)
 
     @callback
@@ -159,6 +178,21 @@ class Uploader:
             self._hass.config_entries.async_schedule_reload(self._entry.entry_id)
 
     @callback
+    def _on_new_entity(self, event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        """After a change of Home Assistant's units, an Ecowitt gateway gets new entities when
+        it first speaks: long after the setup, which only found the former ones."""
+        if event.data["action"] != "create" or self._cancel_new_entities is not None:
+            return
+
+        @callback
+        def look(_: datetime) -> None:
+            self._cancel_new_entities = None
+            if follow_twins(self._hass, sources_of(self._entry.options)) != self._sources:
+                self._hass.config_entries.async_schedule_reload(self._entry.entry_id)
+
+        self._cancel_new_entities = async_call_later(self._hass, NEW_ENTITIES_S, look)
+
+    @callback
     def _see(self, seen: Observation) -> None:
         if self._builder is None:
             if len(self._waiting) < WAITING_MAX:
@@ -168,6 +202,7 @@ class Uploader:
             return
         self._build(seen.at)
         self._builder.observe(seen)
+        self._note_units()
         self._set_timer()
 
     @callback
@@ -179,7 +214,6 @@ class Uploader:
         record = self._builder.build(now)
         if record is not None:
             self._keep([record])
-        self._note_units()
 
     @callback
     def _set_timer(self) -> None:
@@ -213,6 +247,9 @@ class Uploader:
     @callback
     def _note_units(self) -> None:
         assert self._builder is not None
+        if self._builder.wrong_units == self._noted_units:
+            return
+        self._noted_units = dict(self._builder.wrong_units)
         ids = {entity: entity_id for entity_id, entity in self._entities.items()}
         wrong = {
             f"{ids[source.entity]} ({self._builder.wrong_units[source.field] or '-'})"
@@ -223,19 +260,34 @@ class Uploader:
 
     # Sending, in the task
 
-    async def _async_run(self, state: ServerState | None) -> None:
+    async def _async_run(self, first: ServerState) -> None:
         self._start_over()
-        while state is not None:
-            self._note_state(state)
-            self._note_success()
-            self._max_records = state.max_records
-            goes_on = await self._async_catch_up(state)
-            if goes_on is None:
-                goes_on = await self._async_send(state)
-            state = await self._async_first_state() if goes_on else None
+        state: ServerState | None = first
+        while True:
+            try:
+                if state is None:
+                    state = await self._async_first_state()
+                if state is None or not await self._async_upload(state):
+                    break
+            except Exception as error:  # noqa: BLE001
+                # The database, most likely. Not on to the live states: the server takes nothing
+                # older than its last record, and the gap would stay.
+                await asyncio.sleep(self._wait_after_error(error))
+            state = None
         self._stop_timer()
         self._builder = None
         self._entry.async_start_reauth(self._hass)
+
+    async def _async_upload(self, state: ServerState) -> bool:
+        """From where the server stands, for as long as it goes well. Whether to start again
+        from ``/state``, or the key is refused."""
+        self._note_state(state)
+        self._note_success()
+        self._max_records = state.max_records
+        goes_on = await self._async_catch_up(state)
+        if goes_on is None:
+            goes_on = await self._async_send(state)
+        return goes_on
 
     @callback
     def _start_over(self) -> None:
@@ -246,11 +298,14 @@ class Uploader:
         self._is_full = False
         self._waiting = []
         self._started_at = time.time()
-        self._already_there = [
-            self._observation(state, state.last_reported_timestamp)
+        self._current = {
+            entity_id: Current(
+                self._observation(state, state.last_reported_timestamp),
+                state.last_updated_timestamp,
+            )
             for entity_id in self._entities
             if (state := self._hass.states.get(entity_id))
-        ]
+        }
 
     async def _async_first_state(self) -> ServerState | None:
         """Where the station stands; None when its key is refused."""
@@ -270,46 +325,63 @@ class Uploader:
             previous_time=state.newest,
             floor_s=state.min_record_interval_s,
         )
-        # A station that never uploaded has no gap: its history is another matter.
-        if state.newest is not None and state.newest < self._started_at:
-            async for window in async_read(
-                self._hass, self._entities, self._counters, state.newest, self._started_at
-            ):
-                for seen in window.before:
-                    builder.seed(seen)
-                self._queue.extend(replay(builder, window.seen, window.until))
-                if not self._queue:
-                    continue
-                stop = await self._async_drain(state)
-                if stop is not None:
-                    return stop
-                await asyncio.sleep(state.min_post_interval_s)
-        for seen in self._already_there:
-            builder.catch_up_with(seen)
+        # What happened before the user added the station is another matter.
+        start = self._entry.created_at.timestamp() if state.newest is None else state.newest
+        async for window in async_read(
+            self._hass,
+            self._entities,
+            self._counters,
+            self._current,
+            start,
+            self._started_at,
+            MAX_AGE_S,
+        ):
+            builder.seed(*window.before)
+            for record in replay(builder, window.seen, window.until):
+                self._queue.append(record)
+                if len(self._queue) % 100 == 0:
+                    await asyncio.sleep(0)  # let the rest of Home Assistant work
+            if not self._queue:
+                continue
+            stop = await self._async_drain(state)
+            if stop is not None:
+                return stop
+            await asyncio.sleep(state.min_post_interval_s)
+        for now in self._current.values():
+            builder.catch_up_with(now.seen)
         builder.max_age_s = MAX_AGE_S
         self._keep(replay(builder, self._waiting, time.time()))
-        self._waiting, self._already_there = [], []
+        self._waiting, self._current = [], {}
         self._builder = builder
+        self._note_units()
         self._set_timer()
+        self._note("history", False)
         return None
 
     async def _async_send(self, state: ServerState) -> bool:
         """Sends the live records as they come, until ``_async_drain`` says to stop."""
-        refresh_at = time.time() + STATE_REFRESH_S
+        assert self._builder is not None
+        # Not the time of the day, which may be corrected meanwhile.
+        refreshed_at = time.monotonic()
+        refresh_s = STATE_RETRY_S if self._clock_is_wrong else STATE_REFRESH_S
         while True:
             await asyncio.sleep(self._until_next_upload(state.post_interval_s))
-            if time.time() >= refresh_at:
+            latest = max(time.time(), state.newest or 0) + CLOCK_TOLERANCE_S
+            if (self._builder.previous_time or 0) > latest:
+                # The clock was ahead, and went back: nothing would be due until then.
+                return True
+            if time.monotonic() - refreshed_at >= refresh_s:
                 outcome = await self._client.async_get_state()
                 if outcome.kind is ActionKind.REAUTH:
                     return False
-                if outcome.state is None:
-                    refresh_at = time.time() + STATE_RETRY_S
-                else:
+                refreshed_at, refresh_s = time.monotonic(), STATE_RETRY_S
+                if outcome.state is not None:
                     state = outcome.state
-                    refresh_at = time.time() + STATE_REFRESH_S
                     self._note_state(state)
-                    if self._builder is not None:
-                        self._builder.floor_s = state.min_record_interval_s
+                    if not self._clock_is_wrong:
+                        refresh_s = STATE_REFRESH_S
+                    self._max_records = state.max_records
+                    self._builder.floor_s = state.min_record_interval_s
             stop = await self._async_drain(state)
             if stop is not None:
                 return stop
@@ -343,11 +415,17 @@ class Uploader:
         if kind is ActionKind.SPLIT and len(batch) > 1:
             self._max_records = len(batch) // 2
             return Action(ActionKind.OK)
+        if outcome.code == "future_timestamp":
+            # This computer's clock is wrong, not the weather. The recorder keeps it.
+            return Action(ActionKind.BLOCK, self._wait_after(outcome, is_post=True))
+        if kind is ActionKind.SPLIT and outcome.code is None:
+            # A proxy on the way: our server says why.
+            return Action(ActionKind.BACKOFF, self._wait_after(outcome, is_post=True))
         if kind in (ActionKind.OK, ActionKind.SKIP, ActionKind.SPLIT):
             for _ in batch:
                 self._queue.popleft()
             if kind is ActionKind.OK:
-                self._note_success()
+                self._note_success(is_post=True)
                 self._note_counts(outcome.body or {})
             else:
                 _LOGGER.warning(
@@ -360,38 +438,60 @@ class Uploader:
             return Action(ActionKind.OK)
         if kind is ActionKind.REAUTH:
             return outcome.action
-        return Action(kind, self._wait_after(outcome))
+        return Action(kind, self._wait_after(outcome, is_post=True))
 
-    def _wait_after(self, outcome: Outcome) -> int:
+    def _wait_after(self, outcome: Outcome, *, is_post: bool = False) -> int:
         """How long to wait after a failure. Said in the log the first time only."""
         self._failures += 1
+        self._is_post_refused |= is_post
         text = explain(outcome).text
         for issue in ("other_software", "update_required"):
             self._note(issue, issue == text)
         if self._failures == 1:
             _LOGGER.warning(
-                "%s: uploads to SmartMixin are waiting (%s); nothing is lost",
+                "%s: uploads to SmartMixin are waiting (%s); what Home Assistant records "
+                "meanwhile is sent afterwards",
                 self._entry.title,
                 outcome.message or f"HTTP {outcome.status}",
             )
         if outcome.kind in (ActionKind.PAUSE, ActionKind.BLOCK):
             return outcome.wait
-        backoff = min(BACKOFF_START_S * 2 ** min(self._failures - 1, 10), BACKOFF_MAX_S)
-        return max(outcome.wait, int(backoff * random.uniform(1, 1.25)))
+        return max(outcome.wait, _backoff(self._failures))
+
+    def _wait_after_error(self, error: Exception) -> int:
+        self._stop_timer()
+        self._builder = None
+        self._errors += 1
+        if self._errors == 1:
+            _LOGGER.error(
+                "%s: uploads to SmartMixin stopped; they start again by themselves",
+                self._entry.title,
+                exc_info=error,
+            )
+        if self._errors >= ERRORS_BEFORE_ISSUE:
+            self._note("history", True, error=type(error).__name__)
+        return _backoff(self._errors)
 
     @callback
-    def _note_success(self) -> None:
+    def _note_success(self, *, is_post: bool = False) -> None:
+        """``/state`` may well answer while the uploads are refused."""
+        for issue in ("other_software", "update_required"):
+            self._note(issue, False)
+        if self._is_post_refused and not is_post:
+            return
         if self._failures:
             _LOGGER.info("%s: uploads to SmartMixin work again", self._entry.title)
         self._failures = 0
-        for issue in ("other_software", "update_required"):
-            self._note(issue, False)
+        self._is_post_refused = False
+        if is_post:
+            self._errors = 0
 
     @callback
     def _note_state(self, state: ServerState) -> None:
         self._note("outdated", state.client_status == "outdated", latest=state.client_latest or "?")
         skew = abs(time.time() - state.server_time)
-        self._note("clock", skew > CLOCK_TOLERANCE_S, minutes=str(round(skew / 60)))
+        self._clock_is_wrong = skew > CLOCK_TOLERANCE_S
+        self._note("clock", self._clock_is_wrong, minutes=str(round(skew / 60)))
 
     @callback
     def _note_counts(self, counts: Any) -> None:

@@ -18,6 +18,7 @@ ISSUES: Final[dict[str, ir.IssueSeverity]] = {
     "clock": ir.IssueSeverity.WARNING,
     "missing_entities": ir.IssueSeverity.WARNING,
     "not_recorded": ir.IssueSeverity.WARNING,
+    "history": ir.IssueSeverity.ERROR,
     "wrong_unit": ir.IssueSeverity.WARNING,
 }
 

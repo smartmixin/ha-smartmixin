@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from itertools import pairwise
+from unittest.mock import patch
 
 import pytest
 from homeassistant.config_entries import SOURCE_REAUTH
@@ -17,7 +18,7 @@ from custom_components.smartmixin import uploader as module
 from custom_components.smartmixin.const import DOMAIN
 
 from .conftest import LOADS_THE_INTEGRATION
-from .conftest_uploads import NOW, SPREAD, issues
+from .conftest_uploads import NOW, SPREAD, issues, settle
 
 pytestmark = LOADS_THE_INTEGRATION
 
@@ -142,7 +143,7 @@ async def test_one_record_too_large_does_not_block_the_others(
     hass, server, sensors, station, advance
 ):
     await station.load()
-    server.refuse(413, None)
+    server.refuse(413, "too_many_records")
     sensors("temperature", 1)
     await advance(70)
     sensors("temperature", 2)
@@ -262,7 +263,9 @@ async def test_an_entity_that_is_gone(hass, server, sensors, station, advance):
     er.async_get(hass).async_remove(sensors.entities["temperature"].entity_id)
     await hass.async_block_till_done()
     assert issues(hass) == {"missing_entities": {"name": "Garden", "count": "1"}}
-    # The others go on.
+    # The others go on. (Not in the second in which the station was added: what is seen then
+    # is where the counters start.)
+    await settle(hass, advance, 5)
     sensors("rain", 1)
     await advance(20)
     sensors("rain", 2)
@@ -288,7 +291,7 @@ async def test_a_clock_that_is_wrong(hass, server, sensors, station, advance):
     await station.load()
     assert issues(hass) == {"clock": {"name": "Garden", "minutes": "15"}}
     server.clock_lag = 0
-    await advance(24 * 3600 + 120, step=120)
+    await advance(3600 + 120, step=60)
     assert issues(hass) == {}
 
 
@@ -321,3 +324,125 @@ async def test_after_a_change_of_units(hass, server, station, advance):
     hass.states.async_set(fahrenheit.entity_id, "50", {"unit_of_measurement": "°F"})
     await advance(70)
     assert server.values("temperature") == [10]
+
+
+async def test_an_outage_longer_than_the_queue_with_big_requests(
+    hass, server, sensors, station, advance, monkeypatch
+):
+    """What is left in the queue is dropped: the recorder has it too, and what follows."""
+    monkeypatch.setattr(module, "QUEUE_MAX", 5)
+    server.state["max_records_per_request"] = 2
+    await station.load()
+    server.refuse(None, times=3)
+    for i in range(20):
+        sensors("temperature", i)
+        await advance(20)
+    await advance(700)
+    await settle(hass, advance)
+    assert server.values("temperature") == list(range(20))
+
+
+async def test_a_key_refused_later(hass, server, sensors, station, advance):
+    """By the daily look, with nothing to upload."""
+    await station.load()
+    server.refuse(401, "unknown_key", state=True, times=9)
+    await advance(24 * 3600 + 120, step=120)
+    assert len(hass.config_entries.flow.async_progress_by_handler(DOMAIN)) == 1
+    await advance(24 * 3600, step=120)
+    assert len(server.gets) == 1
+
+
+async def test_a_key_refused_after_a_pause(hass, server, sensors, station, advance):
+    await station.load()
+    server.refuse(404)
+    server.refuse(401, "unknown_key", state=True, times=9)
+    sensors("temperature", 1)
+    await advance(3800, step=20)
+    assert len(hass.config_entries.flow.async_progress_by_handler(DOMAIN)) == 1
+    await advance(7200, step=60)
+    assert len(server.gets) == 1
+
+
+async def test_a_failing_server_says_how_long_to_wait(hass, server, sensors, station, advance):
+    await station.load()
+    server.refuse(503, headers={"Retry-After": "600"})
+    sensors("temperature", 1)
+    await advance(650, step=5)
+    assert len(server.posts) == 1
+    await advance(30)
+    assert server.values("temperature") == [1]
+
+
+def test_installations_do_not_come_back_together():
+    waits = {module._backoff(1) for _ in range(200)}
+    assert min(waits) >= 60
+    assert max(waits) <= 75
+    assert len(waits) > 8
+
+
+async def test_the_records_of_the_server_pace(hass, server, sensors, station, advance):
+    """At setup, then as read again every day."""
+    server.state["min_record_interval_s"] = 30
+    await station.load()
+    for i in range(6):
+        sensors("temperature", i)
+        await advance(10)
+    await advance(60)
+    assert {b - a for a, b in pairwise(r["time"] for r in server.records)} == {30}
+    server.state["min_record_interval_s"] = 45
+    await advance(24 * 3600 + 120, step=120)
+    server.records.clear()
+    for i in range(12):
+        sensors("temperature", i)
+        await advance(10)
+    await advance(60)
+    assert {b - a for a, b in pairwise(r["time"] for r in server.records)} == {45}
+
+
+async def test_a_state_that_disappears(hass, server, sensors, station, advance):
+    """Its integration is unloaded, not the entity removed: no measure any more."""
+    await station.load()
+    sensors("temperature", 1)
+    sensors("rain", 1)
+    await advance(20)
+    hass.states.async_remove(sensors.entities["temperature"].entity_id)
+    sensors("rain", 2)
+    await advance(60)
+    assert server.records[-1]["fields"] == {"rain": 1.0}
+
+
+async def test_a_state_whose_unit_changes(hass, server, sensors, station, advance):
+    """The value is the same, not the measure: dated from the change of the unit."""
+    await station.load()
+    sensors("temperature", 50, unit="°F")
+    await advance(20)
+    sensors("temperature", 50, unit="°C")
+    await advance(60)
+    assert [(r["time"] - NOW, r["fields"]["temperature"]) for r in server.records] == [
+        (0, 10),
+        (20, 50),
+    ]
+
+
+async def test_no_timer_is_left_behind(hass, server, sensors, station, advance):
+    await station.load()
+    sensors("temperature", 1)
+    await advance(1)
+    uploader = station.runtime_data
+    assert uploader._cancel_timer is not None
+    er.async_get(hass).async_get_or_create("sensor", "mqtt", "another")
+    await advance(1)
+    assert await hass.config_entries.async_unload(station.entry_id)
+    assert uploader._cancel_timer is None
+    with patch.object(module, "follow_twins") as looks:
+        await advance(20)
+    looks.assert_not_called()
+
+
+async def test_the_days_are_those_of_home_assistant(hass, server, sensors, station, advance):
+    """A daily counter starts again at midnight there, not in Greenwich."""
+    await hass.config.async_set_time_zone("Pacific/Kiritimati")  # UTC+14: it is 2:00
+    sources = [s | {"daily": s["field"] == "rain"} for s in station.options["sources"]]
+    hass.config_entries.async_update_entry(station, options=station.options | {"sources": sources})
+    await station.load()
+    assert station.runtime_data._builder._counters["rain"]._zone.key == "Pacific/Kiritimati"

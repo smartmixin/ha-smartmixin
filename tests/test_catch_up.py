@@ -9,41 +9,15 @@ from pathlib import Path
 
 import pytest
 from homeassistant.components.recorder import get_instance
-from homeassistant.util import dt as dt_util
 
 from custom_components.smartmixin import history
 from custom_components.smartmixin import uploader as module
 
 from .conftest import LOADS_THE_INTEGRATION
-from .conftest_uploads import NOW, issues
+from .conftest_uploads import NOW, issues, rain, settle
 
 pytestmark = LOADS_THE_INTEGRATION
 SPEC = Path(__file__).parent / "fixtures" / "backend" / "homeassistant-spec"
-
-
-@pytest.fixture
-def past(hass, sensors, freezer):
-    """Lives the states of the past, ``(seconds from NOW, name, state)``; ends at NOW."""
-
-    async def live(states):
-        for at, name, state in sorted(states, key=lambda s: s[0]):
-            freezer.move_to(dt_util.utc_from_timestamp(NOW + at))
-            sensors(name, state)
-        await get_instance(hass).async_block_till_done()
-        freezer.move_to(dt_util.utc_from_timestamp(NOW))
-
-    return live
-
-
-async def settle(hass, advance, seconds=30):
-    """The recorder answers from its own thread."""
-    for _ in range(3):
-        await get_instance(hass).async_block_till_done()
-        await advance(seconds / 3)
-
-
-def rain(server):
-    return round(sum(r["fields"].get("rain", 0) for r in server.records), 3)
 
 
 async def test_the_gap_of_a_restart(hass, server, station, past, advance):
@@ -57,7 +31,7 @@ async def test_the_gap_of_a_restart(hass, server, station, past, advance):
         ]
     )
     server.state["newest"] = NOW - 3000
-    await station.load()
+    await station.load(wait=False)
     await settle(hass, advance)
     assert server.records == [
         {"time": NOW - 1800, "span_s": 1200, "fields": {"temperature": 1, "rain": 0.4}},
@@ -71,7 +45,7 @@ async def test_the_gap_of_a_restart(hass, server, station, past, advance):
 async def test_then_live_without_a_seam(hass, server, sensors, station, past, advance):
     await past([(-900, "rain", 100.0), (-900, "temperature", 1), (-300, "rain", 100.2)])
     server.state["newest"] = NOW - 600
-    await station.load()
+    await station.load(wait=False)
     sensors("rain", 100.4)
     await settle(hass, advance)
     sensors("rain", 101.0)
@@ -93,7 +67,7 @@ async def test_a_station_that_never_uploaded_starts_now(
 ):
     """Its history is for later: here, only the present."""
     await past([(-900, "temperature", 1), (-300, "temperature", 2)])
-    await station.load()
+    await station.load(wait=False)
     await settle(hass, advance, 90)
     assert server.records == []
 
@@ -109,7 +83,7 @@ async def test_a_value_from_before_the_gap_is_still_the_weather(
     """A thermometer that only speaks when it changes, among others."""
     await past([(-2400, "temperature", 5), (-900, "rain", 1), (-100, "rain", 2)])
     server.state["newest"] = NOW - 200
-    await station.load()
+    await station.load(wait=False)
     await settle(hass, advance)
     assert server.records[0]["fields"] == {"temperature": 5, "rain": 1.0}
     # Live, it is left out an hour after its last word.
@@ -126,6 +100,7 @@ async def test_a_gauge_away_when_it_stopped(hass, server, station, past, advance
     """Its last value counts, or the rain since would be lost."""
     await past(
         [
+            (-6000, "rain", 99.0),
             (-5000, "rain", 100.0),
             (-4000, "rain", "unavailable"),
             (-3500, "temperature", 1),
@@ -133,7 +108,7 @@ async def test_a_gauge_away_when_it_stopped(hass, server, station, past, advance
         ]
     )
     server.state["newest"] = NOW - 3000
-    await station.load()
+    await station.load(wait=False)
     await settle(hass, advance)
     assert rain(server) == 0.6
 
@@ -149,7 +124,7 @@ async def test_many_records_are_sent_at_the_servers_pace(
     monkeypatch.setattr(history, "WINDOW_S", 3600)
     await past([(-7200 + 30 * i, "temperature", i % 50) for i in range(240)])
     server.state |= {"newest": NOW - 7200, "max_records_per_request": 100}
-    await station.load()
+    await station.load(wait=False)
     await settle(hass, advance)
     assert len(server.records) == 239
     sizes = [len(b["records"]) for b in server.bodies]
@@ -171,7 +146,7 @@ async def test_an_outage_during_the_catch_up(
     await past([(-900, "rain", 100.0), (-600, "rain", 100.2), (-300, "rain", 100.4)])
     server.state["newest"] = NOW - 800
     server.refuse(None, times=2)
-    await station.load()
+    await station.load(wait=False)
     await settle(hass, advance)
     sensors("rain", 100.6)
     await advance(400, step=5)
@@ -219,7 +194,7 @@ async def test_too_much_seen_during_a_catch_up(
     await past([(-900, "rain", 100.0), (-600, "rain", 100.2)])
     server.state["newest"] = NOW - 800
     server.refuse(None, times=3)
-    await station.load()
+    await station.load(wait=False)
     await settle(hass, advance)
     for i in range(20):
         sensors("rain", round(100.3 + i / 10, 1))
@@ -254,7 +229,7 @@ async def test_any_cut_gives_the_same_weather(
     for stop in (NOW - 39_500, NOW - 30_000, NOW - 21_600, NOW - 5_000):
         server.records.clear()
         server.state["newest"] = newest
-        await station.load()
+        await station.load(wait=False)
         await settle(hass, advance)
         assert await hass.config_entries.async_unload(station.entry_id)
         kept = [r for r in server.records if r["time"] <= stop + 9_000]
@@ -262,7 +237,7 @@ async def test_any_cut_gives_the_same_weather(
         newest = kept[-1]["time"]
     server.records.clear()
     server.state["newest"] = newest
-    await station.load()
+    await station.load(wait=False)
     await settle(hass, advance)
     booked += rain(server)
     assert round(booked, 3) == round(total - 100, 3)
@@ -278,8 +253,14 @@ async def test_an_entity_the_recorder_does_not_keep(
 ):
     entity_id = sensors.entities["rain"].entity_id
     monkeypatch.setattr(get_instance(hass), "entity_filter", lambda e: e != entity_id)
+    sensors("rain", 100.0)
     await station.load()
     assert issues(hass) == {"not_recorded": {"name": "Garden", "entities": entity_id}}
+    # It counts from where it is.
+    await advance(20)
+    sensors("rain", 100.4)
+    await advance(60)
+    assert rain(server) == 0.4
 
 
 async def test_the_golden_backfill(hass, server, sensors, station, past, advance):
@@ -294,7 +275,7 @@ async def test_the_golden_backfill(hass, server, sensors, station, past, advance
         states += [(at, "temperature", record["fields"]["temperature"]), (at, "rain", total)]
     await past(states)
     server.state["newest"] = start
-    await station.load()
+    await station.load(wait=False)
     await settle(hass, advance)
     # The recorder keeps no record of a report that changed nothing.
     expected, before = [], (9, None)
@@ -305,3 +286,60 @@ async def test_the_golden_backfill(hass, server, sensors, station, past, advance
         before = now
     got = [(r["time"], r["fields"]["temperature"], r["fields"]["rain"]) for r in server.records]
     assert got == expected
+
+
+async def test_what_is_seen_beyond_the_memory_during_a_catch_up(
+    hass, server, sensors, station, past, advance, monkeypatch
+):
+    """Not only the rain, that its counter makes up for."""
+    monkeypatch.setattr(module, "WAITING_MAX", 3)
+    await past([(-900, "temperature", 1), (-600, "temperature", 2)])
+    server.state["newest"] = NOW - 800
+    server.refuse(None, times=2)
+    await station.load(wait=False)
+    await settle(hass, advance)
+    for i in range(10):
+        sensors("temperature", 10 + i)
+        await settle(hass, advance, 20)
+    await advance(400, step=5)
+    await settle(hass, advance, 60)
+    assert server.values("temperature") == [2, *range(10, 20)]
+
+
+@pytest.mark.parametrize(("away", "expected"), [(20 * 3600, 0.4), (30 * 3600, 0)])
+async def test_how_far_back_a_counter_is_looked_for(
+    hass, server, station, past, advance, away, expected
+):
+    """A counter that starts again every day may be compared with yesterday's value."""
+    sources = [s | {"daily": s["field"] == "rain"} for s in station.options["sources"]]
+    hass.config_entries.async_update_entry(station, options=station.options | {"sources": sources})
+    await hass.config.async_set_time_zone("Etc/GMT-14")
+    await past(
+        [
+            (-3000 - away, "rain", 0.0),
+            (-3000 - away + 60, "rain", "unavailable"),
+            (-2000, "rain", 0.4),
+            (-1000, "temperature", 1),
+        ]
+    )
+    server.state["newest"] = NOW - 3000
+    await station.load(wait=False)
+    await settle(hass, advance)
+    assert rain(server) == expected
+
+
+async def test_states_that_the_database_gives_in_any_order(
+    hass, server, station, past, advance, monkeypatch
+):
+    """Nothing in the query says that the state at the start comes first."""
+    read = history.state_changes_during_period
+
+    def reversed_(*args, **kwargs):
+        return {entity: states[::-1] for entity, states in read(*args, **kwargs).items()}
+
+    monkeypatch.setattr(history, "state_changes_during_period", reversed_)
+    await past([(-900, "rain", 100.0), (-600, "rain", 100.2), (-300, "rain", 100.6)])
+    server.state["newest"] = NOW - 800
+    await station.load(wait=False)
+    await settle(hass, advance)
+    assert [r["fields"]["rain"] for r in server.records] == [0.2, 0.4]

@@ -7,6 +7,7 @@ import json
 import time
 
 import pytest
+from homeassistant.components.recorder import get_instance
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_API_KEY
 from homeassistant.helpers import device_registry as dr
@@ -104,6 +105,20 @@ def advance(hass, freezer):
 
 
 @pytest.fixture
+def jump(freezer, monkeypatch):
+    """Corrects the clock of the computer: the time of the day, not the time that passes."""
+    shift = [0.0]
+    passed = time.monotonic  # the event loop's clock too
+    monkeypatch.setattr(time, "monotonic", lambda: passed() - shift[0])
+
+    def by(seconds):
+        shift[0] += seconds
+        freezer.move_to(dt_util.utc_from_timestamp(time.time() + seconds))
+
+    return by
+
+
+@pytest.fixture
 def sensors(hass):
     """The entities of a garden: ``see(name, state)`` updates one."""
     owner = MockConfigEntry(domain="mqtt")
@@ -147,10 +162,16 @@ async def station(hass, server, sensors, on_the_minute):
     )
     entry.add_to_hass(hass)
 
-    async def load():
+    async def load(*, wait=True):
+        """``wait``: until it sends what it sees live, if that needs no time to pass."""
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
-        server.requests.clear()
+        for _ in range(100 if wait else 0):
+            if entry.runtime_data._builder is not None:
+                break
+            await answers(hass)
+        # Not what a quick catch-up may have sent already.
+        server.requests[:] = [r for r in server.requests if r[0] != "GET"]
         return entry
 
     entry.load = load
@@ -170,3 +191,38 @@ def issues(hass):
         for i in ir.async_get(hass).issues.values()
         if i.domain == DOMAIN
     }
+
+
+@pytest.fixture
+def past(hass, sensors, freezer):
+    """Lives the states of the past, ``(seconds from NOW, name, state)``; ends at NOW."""
+
+    async def live(states):
+        for at, name, state in sorted(states, key=lambda s: s[0]):
+            freezer.move_to(dt_util.utc_from_timestamp(NOW + at))
+            sensors(name, state)
+        await get_instance(hass).async_block_till_done()
+        freezer.move_to(dt_util.utc_from_timestamp(NOW))
+
+    return live
+
+
+async def answers(hass):
+    """Until the recorder has written, and read, what it was asked to."""
+    await get_instance(hass).async_block_till_done()
+    # It reads from several threads: leave them some real time.
+    for _ in range(5):
+        await get_instance(hass).async_add_executor_job(lambda: None)
+    for _ in range(8):
+        await asyncio.sleep(0)
+
+
+async def settle(hass, advance, seconds=30):
+    """Lets the recorder answer: it does so from its own thread, whatever the clock says."""
+    for _ in range(int(seconds)):
+        await answers(hass)
+        await advance(1)
+
+
+def rain(server):
+    return round(sum(r["fields"].get("rain", 0) for r in server.records), 3)

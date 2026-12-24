@@ -320,6 +320,10 @@
     "not_recorded": {
       "title": "Sensors the recorder does not keep",
       "description": "{name} sends these sensors, but Home Assistant's recorder is set not to keep them: {entities}. What they measure during a restart or an internet outage is lost. To avoid it, remove them from the exclusions of the recorder in configuration.yaml."
+    },
+    "history": {
+      "title": "History cannot be read",
+      "description": "SmartMixin cannot read Home Assistant's recorder ({error}), so the uploads of {name} are waiting. Check the disk space and the recorder's database in Home Assistant's log. The uploads start again by themselves."
     }
   }
 }
