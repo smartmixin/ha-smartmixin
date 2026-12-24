@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Final
 
 import voluptuous as vol
@@ -36,17 +36,19 @@ from .mapping import (
     Placeable,
     Proposal,
     Rain,
+    current_devices,
     decide,
     entities_of_devices,
     propose,
 )
-from .mapping.generic import FIELDS_BY_PLACE
+from .mapping.generic import DEVICE_CLASSES, FIELDS_BY_PLACE
 
 # In the options of an entry.
 CONF_SOURCES: Final = "sources"
 CONF_DEVICES: Final = "devices"
 CONF_PLACES: Final = "places"
 CONF_CHOSEN: Final = "chosen"
+CONF_NO_RAIN: Final = "no_rain"
 
 NOT_SENT: Final = "not_sent"
 EACH: Final = "each"
@@ -54,6 +56,9 @@ MIDNIGHT: Final = "midnight"
 OTHER: Final = "other"
 
 SCREEN_ERRORS: Final = ("no_device", "no_sensor", "nothing_chosen")
+
+# ``(group, key)`` to a text of ``selector`` in translations/.
+type Texts = Callable[[str, str], str]
 
 # Brands that SmartMixin reads by itself, from the user's account there.
 _ALREADY_READ: Final = {
@@ -64,11 +69,6 @@ _ALREADY_READ: Final = {
     "weatherflow_cloud": "WeatherFlow Tempest",
     "weatherlink": "Davis WeatherLink",
 }
-_DEVICE_CLASSES: Final = [
-    "temperature", "humidity", "atmospheric_pressure", "pressure", "wind_speed", "wind_direction",
-    "irradiance", "illuminance", "precipitation", "precipitation_intensity", "pm1", "pm25", "pm10",
-    "carbon_dioxide", "moisture",
-]  # fmt: skip
 
 _CHANNEL: Final = re.compile(r"(temp_humidity|probe|soil|leaf|pm25|leak)_(\d+)(.*)")
 _PRIVATE: Final = re.compile(r"(?:indoor|temp_humidity|probe|soil|leaf|pm25|leak|aqi_combo)_.*")
@@ -90,7 +90,18 @@ def sources_of(options: Mapping[str, Any]) -> list[Source]:
     return [Source(**source) for source in options.get(CONF_SOURCES, ())]
 
 
-def _choice(options: Iterable[str | SelectOptionDict], texts: str, **config: Any) -> SelectSelector:
+def _name(field: str, text: Texts) -> str:
+    key, channel = field_label_key(field)
+    return text("field", key).replace("{n}", str(channel))
+
+
+def _places_of(sensors: Iterable[Placeable]) -> list[Place]:
+    """Where at least one of them has something to send."""
+    kinds = {sensor.kind for sensor in sensors}
+    return [place for place in Place if any(place in FIELDS_BY_PLACE[kind] for kind in kinds)]
+
+
+def _choice(options: Iterable[str | SelectOptionDict], texts: str) -> SelectSelector:
     """A choice among options named in translations/ under ``selector.<texts>``, or by their
     own label."""
     named = [
@@ -98,15 +109,16 @@ def _choice(options: Iterable[str | SelectOptionDict], texts: str, **config: Any
         for option in options
     ]
     return SelectSelector(
-        SelectSelectorConfig(
-            options=named, translation_key=texts, mode=SelectSelectorMode.DROPDOWN, **config
-        )
+        SelectSelectorConfig(options=named, translation_key=texts, mode=SelectSelectorMode.DROPDOWN)
     )
 
 
 def _asked(name: str, first: str | None) -> vol.Required:
-    """A field to answer; empty when there is nothing to show first."""
-    return vol.Required(name) if first is None else vol.Required(name, default=first)
+    """A field to answer. With nothing to show first, it has to be said: else Home Assistant's
+    page shows the first option, and one click would make a bedroom public."""
+    if first is None:
+        return vol.Required(name, description={"suggested_value": ""})
+    return vol.Required(name, default=first)
 
 
 class SetupScreens(ConfigEntryBaseFlow):
@@ -116,16 +128,17 @@ class SetupScreens(ConfigEntryBaseFlow):
     _proposal: Proposal
     _devices: list[str]
     _names: dict[str, str]
+    _labels: dict[str, str]
     _to_ask: list[str]
     _answers: dict[str, str]
     _chosen: dict[str, str]
     _rain: Rain | None
+    _no_rain: bool
     _daily: bool | None
 
     def _begin(self, former: Mapping[str, Any]) -> None:
         self._former = former
-        registry = dr.async_get(self.hass)
-        self._devices = [d for d in former.get(CONF_DEVICES, ()) if registry.async_get(d)]
+        self._devices = current_devices(self.hass, former.get(CONF_DEVICES, ()))
 
     async def _async_store(self, options: dict[str, Any]) -> ConfigFlowResult:
         raise NotImplementedError
@@ -137,7 +150,7 @@ class SetupScreens(ConfigEntryBaseFlow):
             DeviceSelectorConfig(
                 multiple=True,
                 entity=[
-                    {"domain": "sensor", "device_class": _DEVICE_CLASSES},
+                    {"domain": "sensor", "device_class": list(DEVICE_CLASSES)},
                     {"domain": "binary_sensor", "device_class": ["moisture"]},
                 ],
             )
@@ -156,7 +169,7 @@ class SetupScreens(ConfigEntryBaseFlow):
     ) -> ConfigFlowResult:
         if user_input is None:
             return self._show_devices()
-        self._devices = user_input["devices"]
+        self._devices = current_devices(self.hass, user_input["devices"])
         if not self._devices:
             return self._show_devices({"devices": "no_device"})
         registry = dr.async_get(self.hass)
@@ -169,16 +182,18 @@ class SetupScreens(ConfigEntryBaseFlow):
             stored=sources_of(self._former),
         )
         proposal = self._proposal
+        self._labels = self._label(proposal.entities.values())
         if not (proposal.known or proposal.rain or proposal.to_place):
             return self._show_devices({"devices": "no_sensor"})
-        self._answers, self._chosen, self._rain, self._daily = {}, {}, None, None
+        self._answers, self._chosen = {}, {}
+        self._rain, self._no_rain, self._daily = None, False, None
         self._to_ask = [d for d in self._names if self._sensors_of(d)]
         if self._new_brands():
             return await self.async_step_already_linked()
         return await self._async_next_device()
 
     def _new_brands(self) -> str:
-        former = self._former.get(CONF_DEVICES, ())
+        former = current_devices(self.hass, self._former.get(CONF_DEVICES, ()))
         return ", ".join(
             sorted(
                 {
@@ -206,10 +221,12 @@ class SetupScreens(ConfigEntryBaseFlow):
     def _sensors_of(self, device_id: str) -> list[Placeable]:
         return [p for p in self._proposal.to_place if p.entity.device_id == device_id]
 
-    def _first_answer(self, item: Placeable) -> str | None:
+    def _first_answer(self, item: Placeable, offered: Iterable[Place]) -> str | None:
         """The former answer, a deliberate absence included, else a guess."""
         former = self._former.get(CONF_PLACES, {}).get(item.entity.id)
-        return former or item.stored or item.guess
+        if former != NOT_SENT and former not in offered:
+            former = None
+        return self._answers.get(item.entity.id) or former or item.stored or item.guess
 
     async def _async_next_device(self) -> ConfigFlowResult:
         if not self._to_ask:
@@ -217,7 +234,8 @@ class SetupScreens(ConfigEntryBaseFlow):
         sensors = self._sensors_of(self._to_ask[0])
         pressures = [p for p in sensors if p.kind is Kind.PRESSURE]
         others = [p for p in sensors if p.kind is not Kind.PRESSURE]
-        same_place = len({self._first_answer(p) for p in others}) < 2
+        offered = _places_of(others)
+        same_place = len({self._first_answer(p, offered) for p in others}) < 2
         several = max(Counter(p.kind for p in others).values(), default=0) > 1
         if same_place and not several and len(pressures) < 2:
             return await self.async_step_device()
@@ -230,21 +248,23 @@ class SetupScreens(ConfigEntryBaseFlow):
         pressures = [p for p in sensors if p.kind is Kind.PRESSURE]
         others = [p for p in sensors if p.kind is not Kind.PRESSURE]
         if user_input is not None:
+            self._answers |= {p.entity.id: user_input["pressure"] for p in pressures}
             if user_input.get("place") == EACH:
                 return await self.async_step_sensors()
             self._answers |= {p.entity.id: user_input["place"] for p in others}
-            self._answers |= {p.entity.id: user_input["pressure"] for p in pressures}
             self._to_ask.pop(0)
             return await self._async_next_device()
         schema: dict[vol.Marker, SelectSelector] = {}
         if others:
-            places = [p for p in Place if any(p in FIELDS_BY_PLACE[o.kind] for o in others)]
+            places = _places_of(others)
             choices = [*places, NOT_SENT, *([EACH] if len(others) > 1 else [])]
-            schema[_asked("place", self._first_answer(others[0]))] = _choice(choices, "place")
+            schema[_asked("place", self._first_answer(others[0], places))] = _choice(
+                choices, "place"
+            )
         if pressures:
-            choices = [*FIELDS_BY_PLACE[Kind.PRESSURE], NOT_SENT]
-            first = self._first_answer(pressures[0])
-            schema[_asked("pressure", first)] = _choice(choices, "place")
+            places = _places_of(pressures)
+            first = self._first_answer(pressures[0], places)
+            schema[_asked("pressure", first)] = _choice([*places, NOT_SENT], "place")
         return self.async_show_form(
             step_id="device",
             data_schema=vol.Schema(schema),
@@ -259,7 +279,7 @@ class SetupScreens(ConfigEntryBaseFlow):
         Assistant shows the name of a field that has no translation."""
         device_id = self._to_ask[0]
         sensors = self._sensors_of(device_id)
-        labels = self._labels(p.entity for p in sensors)
+        labels = self._labels
         if user_input is not None:
             self._answers |= {p.entity.id: user_input[labels[p.entity.id]] for p in sensors}
             self._to_ask.pop(0)
@@ -268,8 +288,8 @@ class SetupScreens(ConfigEntryBaseFlow):
             step_id="sensors",
             data_schema=vol.Schema(
                 {
-                    _asked(labels[p.entity.id], self._first_answer(p)): _choice(
-                        [*FIELDS_BY_PLACE[p.kind], NOT_SENT], "place"
+                    _asked(labels[p.entity.id], self._first_answer(p, _places_of([p]))): _choice(
+                        [*_places_of([p]), NOT_SENT], "place"
                     )
                     for p in sensors
                 }
@@ -279,14 +299,14 @@ class SetupScreens(ConfigEntryBaseFlow):
         )
 
     def _about(self, device_id: str, sensors: Iterable[Placeable]) -> dict[str, str]:
-        labels = self._labels(p.entity for p in sensors)
         return {
             "device": self._names[device_id],
-            "sensors": "\n".join(f"- {label}" for label in labels.values()),
+            "sensors": "\n".join(f"- {self._labels[p.entity.id]}" for p in sensors),
         }
 
-    def _labels(self, entities: Iterable[Entity]) -> dict[str, str]:
-        """By entity id, its name and its value, all different."""
+    def _label(self, entities: Iterable[Entity]) -> dict[str, str]:
+        """By entity id, its name and its value, all different. Made once: the answers come back
+        under these names, which may have changed in Home Assistant meanwhile."""
         labels: dict[str, str] = {}
         for entity in entities:
             state = self.hass.states.get(entity.entity_id)
@@ -313,18 +333,18 @@ class SetupScreens(ConfigEntryBaseFlow):
         gauges = {gauge.counter.id: gauge for gauge in self._proposal.rain}
         if user_input is not None:
             self._rain = gauges.get(user_input["gauge"])
+            self._no_rain = self._rain is None
             if self._rain is not None and self._rain.daily is None:
                 return await self.async_step_rain_reset()
             return await self._async_after_rain()
         first = None
         if self._proposal.stored_rain is not None:
             first = self._proposal.stored_rain.counter.id
-        elif gauges.keys() & self._former.get(CONF_PLACES, {}).keys():
+        elif self._former.get(CONF_NO_RAIN):
             first = NOT_SENT
         elif self._proposal.rain_is_sure:
             first = self._proposal.rain[0].counter.id
-        labels = self._labels(gauge.counter for gauge in gauges.values())
-        options = [SelectOptionDict(value=i, label=label) for i, label in labels.items()]
+        options = [SelectOptionDict(value=i, label=self._labels[i]) for i in gauges]
         return self.async_show_form(
             step_id="rain",
             data_schema=vol.Schema(
@@ -343,13 +363,12 @@ class SetupScreens(ConfigEntryBaseFlow):
         first, former = None, self._proposal.stored_rain
         if former is not None and former.counter == self._rain.counter:
             first = MIDNIGHT if former.daily else OTHER
-        labels = self._labels([self._rain.counter])
         return self.async_show_form(
             step_id="rain_reset",
             data_schema=vol.Schema(
                 {_asked("reset", first): _choice([MIDNIGHT, OTHER], "rain_reset")}
             ),
-            description_placeholders={"gauge": labels[self._rain.counter.id]},
+            description_placeholders={"gauge": self._labels[self._rain.counter.id]},
             last_step=False,
         )
 
@@ -381,22 +400,20 @@ class SetupScreens(ConfigEntryBaseFlow):
         if user_input is not None:
             self._chosen[conflict.field] = user_input["sensor"]
             return await self._async_after_rain()
-        labels = self._labels(conflict.entities)
+        sensors = [entity.id for entity in conflict.entities]
         former = self._former.get(CONF_CHOSEN, {}).get(conflict.field)
-        options = [SelectOptionDict(value=i, label=label) for i, label in labels.items()]
+        options = [SelectOptionDict(value=i, label=self._labels[i]) for i in sensors]
+        text = await self._async_texts()
         return self.async_show_form(
             step_id="conflict",
             data_schema=vol.Schema(
                 {
-                    # Only to name the measure in the user's language.
-                    vol.Required("measure", default=conflict.field): _choice(
-                        [conflict.field], "field", read_only=True
-                    ),
-                    _asked("sensor", former if former in labels else None): SelectSelector(
+                    _asked("sensor", former if former in sensors else None): SelectSelector(
                         SelectSelectorConfig(options=options, mode=SelectSelectorMode.LIST)
                     ),
                 }
             ),
+            description_placeholders={"measure": _name(conflict.field, text)},
             last_step=False,
         )
 
@@ -411,13 +428,12 @@ class SetupScreens(ConfigEntryBaseFlow):
                 description_placeholders={"content": await self._async_describe(decision)},
                 last_step=True,
             )
-        # A gauge not chosen is an answer too, to show again.
-        gauges = {gauge.counter.id: NOT_SENT for gauge in self._proposal.rain}
         return await self._async_store(
             {
                 CONF_DEVICES: self._devices,
-                CONF_PLACES: gauges | self._answers,
+                CONF_PLACES: self._answers,
                 CONF_CHOSEN: self._chosen,
+                CONF_NO_RAIN: self._no_rain,
                 CONF_SOURCES: [
                     {"entity": s.entity, "field": s.field, "daily": s.daily}
                     for s in decision.sources
@@ -425,8 +441,8 @@ class SetupScreens(ConfigEntryBaseFlow):
             }
         )
 
-    async def _async_describe(self, decision: Decision) -> str:
-        """What is sent, public then private, and what is not, in Home Assistant's language."""
+    async def _async_texts(self) -> Texts:
+        """The texts of ``selector``, in Home Assistant's language."""
         translations = await async_get_translations(
             self.hass, self.hass.config.language, "selector", {DOMAIN}
         )
@@ -434,19 +450,29 @@ class SetupScreens(ConfigEntryBaseFlow):
         def text(group: str, key: str) -> str:
             return translations.get(f"component.{DOMAIN}.selector.{group}.options.{key}", key)
 
-        def name(field: str) -> str:
-            key, channel = field_label_key(field)
-            return text("field", key).replace("{n}", str(channel))
+        return text
 
-        labels = self._labels(self._proposal.entities.values())
+    def _refused(self, decision: Decision) -> dict[str, str]:
+        """The sensors that the user's answers leave out, with the reason."""
+        refused = {i: "refused" for i, place in self._answers.items() if place == NOT_SENT}
+        sent = {source.entity for source in decision.sources}
+        for gauge in self._proposal.rain:
+            for entity in (gauge.counter, gauge.rate):
+                if entity is not None and entity.id not in sent:
+                    refused[entity.id] = "refused" if self._no_rain else "other_gauge"
+        return refused
+
+    async def _async_describe(self, decision: Decision) -> str:
+        """What is sent, public then private, and what is not."""
+        text, labels = await self._async_texts(), self._labels
         parts: dict[str, list[str]] = {"public": [], "private": [], NOT_SENT: []}
         for source in decision.sources:
             group = "public" if is_public(source.field) else "private"
-            parts[group].append(f"{name(source.field)}: {labels[source.entity]}")
-        for item in self._proposal.not_sent:
-            parts[NOT_SENT].append(f"{labels[item.entity.id]}: {text('reason', item.reason)}")
-        for entity in decision.left_out:
-            parts[NOT_SENT].append(f"{labels[entity.id]}: {text('reason', 'left_out')}")
+            parts[group].append(f"{_name(source.field, text)}: {labels[source.entity]}")
+        reasons: dict[str, str] = {entity.id: "left_out" for entity in decision.left_out}
+        reasons |= {item.entity.id: item.reason for item in self._proposal.not_sent}
+        for entity_id, reason in (self._refused(decision) | reasons).items():
+            parts[NOT_SENT].append(f"{labels[entity_id]}: {text('reason', reason)}")
         return "\n\n".join(
             f"**{text('summary', group)}**\n" + "\n".join(f"- {line}" for line in lines)
             for group, lines in parts.items()

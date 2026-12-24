@@ -40,7 +40,7 @@
       },
       "already_linked": {
         "title": "Already on SmartMixin?",
-        "description": "SmartMixin can read this brand directly from your account there: {brands}. If you have linked it, the same station will appear twice.\n\nYou can go on: Home Assistant sends measures more often, and keeps them while the internet is down."
+        "description": "SmartMixin can read {brands} directly from your account there. If that account is linked to SmartMixin, the same station will appear twice.\n\nYou can go on: Home Assistant sends measures more often, and keeps them while the internet is down."
       },
       "device": {
         "title": "{device}",
@@ -51,7 +51,7 @@
         },
         "data_description": {
           "place": "Outdoor measures are public on SmartMixin; the others are not.",
-          "pressure": "Weather reports use sea-level pressure, close to 1013 hPa anywhere. Station pressure drops by about 12 hPa for every 100 m of altitude."
+          "pressure": "Weather reports use the relative pressure, brought to sea level: close to 1013 hPa anywhere. The absolute pressure, measured at the station, drops by about 12 hPa for every 100 m of altitude."
         }
       },
       "sensors": {
@@ -77,9 +77,8 @@
       },
       "conflict": {
         "title": "Choose one sensor",
-        "description": "Several sensors give the same measure. Which one should SmartMixin receive?",
+        "description": "Several sensors give this measure: {measure}. Which one should SmartMixin receive?",
         "data": {
-          "measure": "Measure",
           "sensor": "Sensor"
         }
       },
@@ -119,7 +118,7 @@
       },
       "already_linked": {
         "title": "Already on SmartMixin?",
-        "description": "SmartMixin can read this brand directly from your account there: {brands}. If you have linked it, the same station will appear twice.\n\nYou can go on: Home Assistant sends measures more often, and keeps them while the internet is down."
+        "description": "SmartMixin can read {brands} directly from your account there. If that account is linked to SmartMixin, the same station will appear twice.\n\nYou can go on: Home Assistant sends measures more often, and keeps them while the internet is down."
       },
       "device": {
         "title": "{device}",
@@ -130,7 +129,7 @@
         },
         "data_description": {
           "place": "Outdoor measures are public on SmartMixin; the others are not.",
-          "pressure": "Weather reports use sea-level pressure, close to 1013 hPa anywhere. Station pressure drops by about 12 hPa for every 100 m of altitude."
+          "pressure": "Weather reports use the relative pressure, brought to sea level: close to 1013 hPa anywhere. The absolute pressure, measured at the station, drops by about 12 hPa for every 100 m of altitude."
         }
       },
       "sensors": {
@@ -156,9 +155,8 @@
       },
       "conflict": {
         "title": "Choose one sensor",
-        "description": "Several sensors give the same measure. Which one should SmartMixin receive?",
+        "description": "Several sensors give this measure: {measure}. Which one should SmartMixin receive?",
         "data": {
-          "measure": "Measure",
           "sensor": "Sensor"
         }
       },
@@ -181,8 +179,8 @@
         "room": "Another room",
         "soil": "In the ground",
         "probe": "Pool, freezer or other probe",
-        "sea_level": "Sea-level pressure (public)",
-        "station": "Station pressure (public)",
+        "sea_level": "Relative, at sea level (public)",
+        "station": "Absolute, at the station (public)",
         "not_sent": "Do not send",
         "each": "Its sensors are in several places"
       }
@@ -212,6 +210,8 @@
         "wrong_unit": "unknown unit",
         "no_field": "not stored by SmartMixin",
         "already_given": "already given by another sensor",
+        "refused": "you chose not to send it",
+        "other_gauge": "another rain counter is sent",
         "left_out": "nothing to send from there, no channel left, or another sensor chosen"
       }
     },
@@ -224,8 +224,8 @@
         "wind_chill": "Wind chill",
         "humidex": "Humidex",
         "apparent_temperature": "Apparent temperature",
-        "pressure_sea_level": "Sea-level pressure",
-        "pressure_station": "Station pressure",
+        "pressure_sea_level": "Relative pressure (sea level)",
+        "pressure_station": "Absolute pressure (station)",
         "wind_speed": "Wind speed",
         "wind_dir": "Wind direction",
         "wind_gust": "Wind gust",

@@ -33,14 +33,14 @@
       },
       "devices": {
         "title": "Choisir les appareils à envoyer",
-        "description": "Choisissez les appareils qui composent votre station météo. Les étapes suivantes demandent où se trouvent leurs capteurs.\n\nSeules les mesures extérieures et la foudre sont publiques sur SmartMixin. Vous êtes seul à voir le reste.",
+        "description": "Choisissez les appareils qui composent votre station météo. Les étapes suivantes demandent où se trouvent leurs capteurs.\n\nSeules les mesures extérieures et la foudre sont publiques sur SmartMixin. Le reste n’est visible que par vous.",
         "data": {
           "devices": "Appareils"
         }
       },
       "already_linked": {
         "title": "Déjà sur SmartMixin ?",
-        "description": "SmartMixin peut lire cette marque directement depuis votre compte : {brands}. Si vous l’y avez connectée, la même station apparaîtra deux fois.\n\nVous pouvez continuer : Home Assistant envoie les mesures plus souvent, et les garde pendant une coupure d’Internet."
+        "description": "SmartMixin peut lire {brands} directement depuis votre compte là-bas. Si ce compte est connecté à SmartMixin, la même station apparaîtra deux fois.\n\nVous pouvez continuer : Home Assistant envoie les mesures plus souvent, et les garde pendant une coupure d’Internet."
       },
       "device": {
         "title": "{device}",
@@ -51,7 +51,7 @@
         },
         "data_description": {
           "place": "Les mesures extérieures sont publiques sur SmartMixin, les autres non.",
-          "pressure": "La météo utilise la pression au niveau de la mer, proche de 1013 hPa partout. La pression à la station baisse d’environ 12 hPa tous les 100 m d’altitude."
+          "pressure": "La météo utilise la pression relative, ramenée au niveau de la mer : proche de 1013 hPa partout. La pression absolue, mesurée à la station, baisse d’environ 12 hPa tous les 100 m d’altitude."
         }
       },
       "sensors": {
@@ -77,9 +77,8 @@
       },
       "conflict": {
         "title": "Choisir un capteur",
-        "description": "Plusieurs capteurs donnent la même mesure. Lequel envoyer à SmartMixin ?",
+        "description": "Plusieurs capteurs donnent cette mesure : {measure}. Lequel envoyer à SmartMixin ?",
         "data": {
-          "measure": "Mesure",
           "sensor": "Capteur"
         }
       },
@@ -112,14 +111,14 @@
     "step": {
       "devices": {
         "title": "Choisir les appareils à envoyer",
-        "description": "Choisissez les appareils qui composent votre station météo. Les étapes suivantes demandent où se trouvent leurs capteurs.\n\nSeules les mesures extérieures et la foudre sont publiques sur SmartMixin. Vous êtes seul à voir le reste.",
+        "description": "Choisissez les appareils qui composent votre station météo. Les étapes suivantes demandent où se trouvent leurs capteurs.\n\nSeules les mesures extérieures et la foudre sont publiques sur SmartMixin. Le reste n’est visible que par vous.",
         "data": {
           "devices": "Appareils"
         }
       },
       "already_linked": {
         "title": "Déjà sur SmartMixin ?",
-        "description": "SmartMixin peut lire cette marque directement depuis votre compte : {brands}. Si vous l’y avez connectée, la même station apparaîtra deux fois.\n\nVous pouvez continuer : Home Assistant envoie les mesures plus souvent, et les garde pendant une coupure d’Internet."
+        "description": "SmartMixin peut lire {brands} directement depuis votre compte là-bas. Si ce compte est connecté à SmartMixin, la même station apparaîtra deux fois.\n\nVous pouvez continuer : Home Assistant envoie les mesures plus souvent, et les garde pendant une coupure d’Internet."
       },
       "device": {
         "title": "{device}",
@@ -130,7 +129,7 @@
         },
         "data_description": {
           "place": "Les mesures extérieures sont publiques sur SmartMixin, les autres non.",
-          "pressure": "La météo utilise la pression au niveau de la mer, proche de 1013 hPa partout. La pression à la station baisse d’environ 12 hPa tous les 100 m d’altitude."
+          "pressure": "La météo utilise la pression relative, ramenée au niveau de la mer : proche de 1013 hPa partout. La pression absolue, mesurée à la station, baisse d’environ 12 hPa tous les 100 m d’altitude."
         }
       },
       "sensors": {
@@ -156,9 +155,8 @@
       },
       "conflict": {
         "title": "Choisir un capteur",
-        "description": "Plusieurs capteurs donnent la même mesure. Lequel envoyer à SmartMixin ?",
+        "description": "Plusieurs capteurs donnent cette mesure : {measure}. Lequel envoyer à SmartMixin ?",
         "data": {
-          "measure": "Mesure",
           "sensor": "Capteur"
         }
       },
@@ -181,8 +179,8 @@
         "room": "Une autre pièce",
         "soil": "Dans le sol",
         "probe": "Piscine, congélateur ou autre sonde",
-        "sea_level": "Pression au niveau de la mer (public)",
-        "station": "Pression à la station (public)",
+        "sea_level": "Relative, au niveau de la mer (public)",
+        "station": "Absolue, à la station (public)",
         "not_sent": "Ne pas envoyer",
         "each": "Ses capteurs sont à plusieurs endroits"
       }
@@ -201,7 +199,7 @@
     "summary": {
       "options": {
         "public": "Public sur SmartMixin",
-        "private": "Visible par vous seul",
+        "private": "Visible uniquement par vous",
         "not_sent": "Pas envoyé"
       }
     },
@@ -212,6 +210,8 @@
         "wrong_unit": "unité inconnue",
         "no_field": "pas enregistré par SmartMixin",
         "already_given": "déjà donné par un autre capteur",
+        "refused": "vous avez choisi de ne pas l’envoyer",
+        "other_gauge": "un autre compteur de pluie est envoyé",
         "left_out": "rien à envoyer depuis cet endroit, plus de canal libre, ou un autre capteur choisi"
       }
     },
@@ -223,9 +223,9 @@
         "heat_index": "Indice de chaleur",
         "wind_chill": "Refroidissement éolien",
         "humidex": "Humidex",
-        "apparent_temperature": "Température ressentie",
-        "pressure_sea_level": "Pression au niveau de la mer",
-        "pressure_station": "Pression à la station",
+        "apparent_temperature": "Température apparente",
+        "pressure_sea_level": "Pression relative (niveau de la mer)",
+        "pressure_station": "Pression absolue (à la station)",
         "wind_speed": "Vitesse du vent",
         "wind_dir": "Direction du vent",
         "wind_gust": "Rafale",

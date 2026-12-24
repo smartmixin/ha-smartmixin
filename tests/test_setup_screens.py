@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 
+import attr
 import pytest
+import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_API_KEY
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -15,6 +17,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.smartmixin import contract
 from custom_components.smartmixin.builder import Source
 from custom_components.smartmixin.const import DOMAIN
+from custom_components.smartmixin.mapping.generic import _BY_DEVICE_CLASS
 from custom_components.smartmixin.setup_screens import field_label_key, is_public, sources_of
 
 from .conftest import KEY, LOADS_THE_INTEGRATION, STATION
@@ -31,6 +34,7 @@ SENSORS = {
     "rain": ("precipitation", "mm", "total_increasing", "12.4"),
     "rate": ("precipitation_intensity", "mm/h", "measurement", "0"),
     "hour": ("precipitation", "mm", "measurement", "0.2"),
+    "pm25": ("pm25", "µg/m³", "measurement", "7"),
 }
 
 
@@ -77,6 +81,7 @@ class Form:
     async def fill(self, **answers):
         self.result = await self.manager.async_configure(self.result["flow_id"], answers)
         await self.hass.async_block_till_done()
+        self.check_the_texts()
         return self
 
     @property
@@ -88,14 +93,27 @@ class Form:
         return self.result["description_placeholders"] or {}
 
     def field(self, name):
-        """``(value shown first, choices)`` of a field."""
+        """``(value shown first, choices)`` of a field, as Home Assistant's page shows it
+        (compute-initial-ha-form-data.ts): a choice that says nothing shows its first option."""
         for marker, selector in self.result["data_schema"].schema.items():
             if marker == name:
-                default = marker.default() if callable(marker.default) else None
                 config = getattr(selector, "config", {})
                 options = [option["value"] for option in config.get("options", ())]
-                return default, options
+                if (marker.description or {}).get("suggested_value") is not None:
+                    return marker.description["suggested_value"], options
+                if callable(marker.default):
+                    return marker.default(), options
+                return options[0] if options else None, options
         raise KeyError(name)
+
+    def check_the_texts(self):
+        """A choice without a text would show as a raw word."""
+        for selector in (self.result.get("data_schema") or vol.Schema({})).schema.values():
+            config = getattr(selector, "config", {})
+            for option in config.get("options", ()):
+                if option["label"] == option["value"]:
+                    key = f"selector.{config['translation_key']}.options.{option['value']}"
+                    assert key in texts("en"), key
 
     @property
     def names(self):
@@ -158,7 +176,10 @@ async def test_no_place_is_shown_first_when_nothing_tells(hass, add, device):
     """One click must not make a bedroom public."""
     some, _ = device("Bedroom", "temperature", "humidity")
     form = await (await add()).fill(devices=[some])
-    assert form.field("place")[0] is None
+    assert form.field("place")[0] == ""
+    # Nor does it go on without an answer.
+    with pytest.raises(InvalidData):
+        await form.fill(place="")
 
 
 async def test_the_summary_says_what_is_public(hass, add, device):
@@ -196,7 +217,7 @@ async def test_sensors_of_one_device_in_several_places(hass, add, device):
         "Station inside temperature (21.3 °C)": "indoor",
         "Station temperature (21.3 °C)": "outdoor",
         "Station wind (3.4 m/s)": "outdoor",
-        "Station pressure (1013 hPa)": None,
+        "Station pressure (1013 hPa)": "",
     }
     assert form.field("Station wind (3.4 m/s)")[1] == ["outdoor", "not_sent"]
     assert form.field("Station pressure (1013 hPa)")[1] == ["sea_level", "station", "not_sent"]
@@ -238,7 +259,7 @@ async def test_pressure_has_its_own_question(hass, add, device):
     station, _ = device("Station", "temperature", "pressure")
     form = await (await add()).fill(devices=[station])
     assert form.names == ["place", "pressure"]
-    assert form.field("pressure") == (None, ["sea_level", "station", "not_sent"])
+    assert form.field("pressure") == ("", ["sea_level", "station", "not_sent"])
     await (await form.fill(place="indoor", pressure="sea_level")).fill()
     assert {s.field for s in sources_of(form.result["result"].options)} == {
         "indoor_temperature",
@@ -256,10 +277,10 @@ async def test_the_rain_gauge(hass, add, device):
     gauge, ids = device("Gauge", "rain", "rate")
     form = await (await add()).fill(devices=[gauge])
     assert form.step == "rain"
-    assert form.field("gauge") == (None, [ids["rain"], "not_sent"])
+    assert form.field("gauge") == ("", [ids["rain"], "not_sent"])
     await form.fill(gauge=ids["rain"])
     assert form.step == "rain_reset"
-    assert form.field("reset") == (None, ["midnight", "other"])
+    assert form.field("reset") == ("", ["midnight", "other"])
     await (await form.fill(reset="midnight")).fill()
     assert sources_of(form.result["result"].options) == [
         Source(ids["rain"], "rain", daily=True),
@@ -289,10 +310,11 @@ async def test_two_sensors_for_one_field(hass, add, device):
     await (await form.fill(place="outdoor")).fill(place="outdoor")
     for field in ("temperature", "humidity"):
         assert form.step == "conflict"
-        assert form.field("measure") == (field, [field])
-        assert form.field("sensor") == (None, [first[field], second[field]])
+        name = {"temperature": "Outdoor temperature", "humidity": "Outdoor humidity"}[field]
+        assert form.shown["measure"] == name
+        assert form.field("sensor") == ("", [first[field], second[field]])
         chosen = {"temperature": second, "humidity": first}[field][field]
-        await form.fill(measure=field, sensor=chosen)
+        await form.fill(sensor=chosen)
     assert form.step == "summary"
     await form.fill()
     assert {s.field: s.entity for s in sources_of(form.result["result"].options)} == {
@@ -325,6 +347,188 @@ async def test_nothing_to_send(hass, add, device):
     assert form.step == "summary"
 
 
+async def test_the_devices_offered(hass, add):
+    """All those with a sensor that the mapping may take."""
+    form = await add()
+    [selector] = form.result["data_schema"].schema.values()
+    sensors, leaks = selector.config["entity"]
+    assert sensors["domain"] == ["sensor"]
+    assert {*sensors["device_class"]} == {*_BY_DEVICE_CLASS, "precipitation"}
+    assert (leaks["domain"], leaks["device_class"]) == (["binary_sensor"], ["moisture"])
+
+
+async def test_the_name_the_user_gave(hass, add, device):
+    some, _ = device("ZB-1234", "temperature")
+    dr.async_get(hass).async_update_device(some, name_by_user="Cellar")
+    form = await (await add()).fill(devices=[some])
+    assert form.shown["device"] == "Cellar"
+
+
+async def test_a_name_that_changes_meanwhile(hass, add, device):
+    """The fields of a form are named after the sensors: the answers must still be found."""
+    both, ids = device("Both", "temperature", "humidity")
+    form = await (await (await add()).fill(devices=[both])).fill(place="each")
+    registry = er.async_get(hass)
+    hass.states.async_remove(registry.async_get(ids["temperature"]).entity_id)
+    humidity = registry.async_get(ids["humidity"]).entity_id
+    hass.states.async_set(humidity, "50", {"friendly_name": "Renamed"})
+    await form.fill(**{"Both temperature (21.3 °C)": "outdoor", "Both humidity (48 %)": "outdoor"})
+    assert "Both humidity (48 %)" in form.shown["content"]
+    await form.fill()
+    assert len(sources_of(form.result["result"].options)) == 2
+
+
+async def test_the_pressure_is_not_asked_twice(hass, add, device):
+    station, _ = device("Station", "temperature", "humidity", "pressure")
+    form = await (await (await add()).fill(devices=[station])).fill(
+        place="each", pressure="station"
+    )
+    assert form.step == "sensors"
+    assert form.field("Station pressure (1013 hPa)")[0] == "station"
+
+
+async def test_two_pressures_on_one_device(hass, add, device):
+    station, _ = device("Station", relative="pressure", absolute="pressure")
+    form = await (await add()).fill(devices=[station])
+    assert form.step == "sensors"
+
+
+async def test_one_sensor_is_in_one_place(hass, add, device):
+    garden, _ = device("Garden", "temperature")
+    form = await (await add()).fill(devices=[garden])
+    assert "each" not in form.field("place")[1]
+
+
+async def test_guesses_that_differ(hass, add, device):
+    """One of each kind, but one answer would be wrong for one of them."""
+    station, _ = device("Station", outdoor_temperature="temperature", indoor_humidity="humidity")
+    form = await (await add()).fill(devices=[station])
+    assert form.step == "sensors"
+
+
+async def test_a_device_home_assistant_has_split(hass, add, change, device):
+    """Home Assistant 2026.8 gives new ids to a device that several integrations share. The former
+    id still finds the device and its sensors, which now say another one."""
+    registry = dr.async_get(hass)
+    if not hasattr(registry, "async_get_devices_for_composite_device_id"):
+        pytest.skip("this Home Assistant splits no device")
+    garden, ids = device("Garden", "temperature")
+    form = await (await (await add()).fill(devices=[garden])).fill(place="outdoor")
+    entry = (await form.fill()).result["result"]
+    former = "0" * 32
+    registry._devices[garden] = attr.evolve(registry.async_get(garden), composite_device_id=former)
+    assert registry.async_get(former) is not None
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "devices": [former]})
+    await hass.async_block_till_done()
+    form = await change(entry)
+    assert form.field("devices")[0] == [garden]
+    # Also when the page still sends the former one.
+    await form.fill(devices=[former])
+    assert form.shown["device"] == "Garden"
+    assert form.field("place")[0] == "outdoor"
+    await (await form.fill(place="outdoor")).fill()
+    assert entry.options["devices"] == [garden]
+    assert sources_of(entry.options) == [Source(ids["temperature"], "temperature")]
+
+
+async def test_a_device_made_of_others(hass, add, device):
+    """Home Assistant 2026.10: the sensors of a station may be on its child devices."""
+    registry = dr.async_get(hass)
+    if not hasattr(registry, "async_get_or_create_child"):
+        pytest.skip("this Home Assistant has no child devices")
+    entry = MockConfigEntry(domain="mqtt")
+    entry.add_to_hass(hass)
+    station = registry.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("mqtt", "station")}, name="Station"
+    )
+    child = registry.async_get_or_create_child(
+        config_entry_id=entry.entry_id,
+        identifiers={("mqtt", "mast")},
+        name="Mast",
+        parent_device_id=station.id,
+    )
+    er.async_get(hass).async_get_or_create(
+        "sensor", "mqtt", "t", config_entry=entry, device_id=child.id,
+        original_name="temperature", original_device_class="temperature",
+        capabilities={"state_class": "measurement"}, unit_of_measurement="°C",
+    )  # fmt: skip
+    form = await (await add()).fill(devices=[station.id])
+    assert form.shown["device"] == "Mast"
+    await (await form.fill(place="outdoor")).fill()
+    assert form.result["result"].options["devices"] == [station.id, child.id]
+
+
+async def test_a_gateway(hass, add, device):
+    """Its sensors are known: only its brand is worth a word."""
+    gateway, ids = device("GW", platform="ecowitt", tempf="temperature", yearlyrainin="rain")
+    form = await (await add()).fill(devices=[gateway])
+    assert form.step == "already_linked"
+    await form.fill()
+    assert form.step == "summary"
+    await form.fill()
+    assert sources_of(form.result["result"].options) == [
+        Source(ids["tempf"], "temperature"),
+        Source(ids["yearlyrainin"], "rain"),
+    ]
+
+
+async def test_a_gateway_without_a_gauge(hass, add, device):
+    gateway, _ = device("GW", platform="ecowitt", tempf="temperature")
+    form = await (await add()).fill(devices=[gateway])
+    assert (await form.fill()).step == "summary"
+
+
+async def test_a_gateway_again(hass, add, change, device):
+    """In the options, its gauge can be refused, and its brand is no news."""
+    gateway, ids = device("GW", platform="ecowitt", tempf="temperature", yearlyrainin="rain")
+    form = await (await (await add()).fill(devices=[gateway])).fill()
+    entry = (await form.fill()).result["result"]
+    form = await (await change(entry)).fill(devices=[gateway])
+    assert form.step == "rain"
+    assert form.field("gauge")[0] == ids["yearlyrainin"]
+
+
+async def test_a_gateway_added_later(hass, add, change, device):
+    garden, _ = device("Garden", "temperature")
+    gateway, ids = device("GW", platform="ecowitt", humidity="humidity", yearlyrainin="rain")
+    form = await (await (await add()).fill(devices=[garden])).fill(place="outdoor")
+    entry = (await form.fill()).result["result"]
+    form = await (await (await change(entry)).fill(devices=[garden, gateway])).fill()
+    await form.fill(place="outdoor")
+    assert form.field("gauge")[0] == ids["yearlyrainin"]
+
+
+async def test_the_twins_of_a_gateway(hass, add, device):
+    """After a change of units, the entities of the other system never change again."""
+    gateway, ids = device("GW", platform="ecowitt", tempf="temperature", tempc="temperature")
+    form = await (await (await (await add()).fill(devices=[gateway])).fill()).fill()
+    assert sources_of(form.result["result"].options) == [Source(ids["tempc"], "temperature")]
+
+
+async def test_the_summary_says_what_the_user_refused(hass, add, device):
+    garden, _ = device("Garden", "temperature", "humidity")
+    gauges, g = device("Gauge", yearly_rain="rain", total_rain="rain")
+    form = await (await (await add()).fill(devices=[garden, gauges])).fill(place="each")
+    await form.fill(
+        **{"Garden temperature (21.3 °C)": "outdoor", "Garden humidity (48 %)": "not_sent"}
+    )
+    await form.fill(gauge=g["total_rain"])
+    sent, not_sent = form.shown["content"].split("\n\n**")
+    assert "Gauge total rain" in sent
+    assert "Garden humidity (48 %): you chose not to send it" in not_sent
+    assert "Gauge yearly rain (12.4 mm): another rain counter is sent" in not_sent
+    assert "total rain" not in not_sent
+
+
+async def test_the_summary_without_rain(hass, add, device):
+    gauge, _ = device("Gauge", "wind", "rain", "rate")
+    form = await (await (await add()).fill(devices=[gauge])).fill(place="outdoor")
+    await form.fill(gauge="not_sent")
+    _, not_sent = form.shown["content"].split("\n\n**")
+    for sensor in ("rain (12.4 mm)", "rate (0 mm/h)"):
+        assert f"Gauge {sensor}: you chose not to send it" in not_sent
+
+
 @pytest.fixture
 async def configured(hass, add, device):
     """A garden, a bedroom, a gauge, two thermometers outside, answered to every question."""
@@ -337,7 +541,7 @@ async def configured(hass, add, device):
     await form.fill(place="outdoor")
     await form.fill(gauge=g["rain"])
     await form.fill(reset="other")
-    await form.fill(measure="temperature", sensor=r["temperature"])
+    await form.fill(sensor=r["temperature"])
     await form.fill()
     return form.result["result"], [garden, bedroom, roof], (g, b, r)
 
@@ -356,7 +560,7 @@ async def test_the_options_show_the_former_answers(hass, change, configured):
     assert form.field("reset")[0] == "other"
     await form.fill(reset="other")
     assert form.field("sensor")[0] == r["temperature"]
-    await form.fill(measure="temperature", sensor=r["temperature"])
+    await form.fill(sensor=r["temperature"])
     await form.fill()
     assert form.result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options == before
@@ -383,6 +587,74 @@ async def test_changing_the_options(hass, change, configured, aioclient_mock):
     assert form.field("place")[0] == "not_sent"
     await form.fill(place="not_sent")
     assert form.field("gauge")[0] == "not_sent"
+
+
+async def test_answers_that_were_dropped(hass, add, device):
+    """Going back to the devices starts again."""
+    garden, g = device("Garden", "temperature")
+    bedroom, _ = device("Bedroom", "temperature")
+    form = await (await (await add()).fill(devices=[bedroom])).fill(place="not_sent")
+    assert form.step == "devices"
+    await (await (await form.fill(devices=[garden])).fill(place="outdoor")).fill()
+    assert form.result["result"].options["places"] == {g["temperature"]: "outdoor"}
+
+
+async def test_another_gauge_than_the_former(hass, change, add, device):
+    """Never refused by the user: not to be shown as such."""
+    first, a = device("First", yearly_rain="rain")
+    second, b = device("Second", yearly_rain="rain")
+    form = await (await add()).fill(devices=[first, second])
+    entry = (await (await form.fill(gauge=a["yearly_rain"])).fill()).result["result"]
+    form = await (await change(entry)).fill(devices=[second])
+    assert form.field("gauge") == ("", [b["yearly_rain"], "not_sent"])
+
+
+async def test_a_counter_that_starts_again_at_midnight(hass, change, add, device):
+    gauge, ids = device("Gauge", "rain")
+    form = await (await (await add()).fill(devices=[gauge])).fill(gauge=ids["rain"])
+    entry = (await (await form.fill(reset="midnight")).fill()).result["result"]
+    form = await (await change(entry)).fill(devices=[gauge])
+    await form.fill(gauge=ids["rain"])
+    assert form.field("reset")[0] == "midnight"
+
+
+async def test_a_room_keeps_its_channel(hass, change, add, device):
+    rooms = [device(name, "temperature") for name in ("Bedroom", "Cellar")]
+    form = await (await add()).fill(devices=[room for room, _ in rooms])
+    await (await form.fill(place="room")).fill(place="room")
+    entry = (await form.fill()).result["result"]
+    cellar, ids = rooms[1]
+    form = await (await change(entry)).fill(devices=[cellar])
+    assert form.field("place")[0] == "room"
+    await (await form.fill(place="room")).fill()
+    assert sources_of(entry.options) == [Source(ids["temperature"], "temp_humidity_2_temperature")]
+
+
+async def test_the_answer_rather_than_what_it_gave(hass, change, add, device):
+    """Indoors and another room give the same field for these particles."""
+    some, _ = device("Purifier", "pm25")
+    form = await (await (await add()).fill(devices=[some])).fill(place="room")
+    entry = (await form.fill()).result["result"]
+    form = await (await change(entry)).fill(devices=[some])
+    assert form.field("place")[0] == "room"
+    # Without the answer, what it gave.
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "places": {}})
+    await hass.async_block_till_done()
+    form = await (await change(entry)).fill(devices=[some])
+    assert form.field("place")[0] == "indoor"
+
+
+async def test_a_place_that_is_no_longer_possible(hass, change, add, device):
+    """The sensor's class was changed: it now measures the water in the ground."""
+    some, ids = device("Probe", "humidity")
+    form = await (await (await add()).fill(devices=[some])).fill(place="outdoor")
+    entry = (await form.fill()).result["result"]
+    registry = er.async_get(hass)
+    registry.async_update_entity(
+        registry.async_get(ids["humidity"]).entity_id, device_class="moisture"
+    )
+    form = await (await change(entry)).fill(devices=[some])
+    assert form.field("place") == ("soil", ["soil", "not_sent"])
 
 
 async def test_a_device_that_is_gone(hass, change, configured):

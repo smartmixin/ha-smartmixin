@@ -22,6 +22,9 @@ Settings → Devices & services → Add integration → SmartMixin.
 5. **Summary:** what will be public, what only you will see, and what is not sent, with the
    reason.
 
+Only sensors that belong to a device can be chosen, and Home Assistant lists the devices by what
+their sensors say they measure: one that only gives a UV index without saying so is not offered.
+
 **Only outdoor measures and lightning are public on SmartMixin**, as for its other push
 stations. A sensor without a place is never sent. "Configure" shows the same steps again, with
 your answers; the channels of the rooms and probes do not change.

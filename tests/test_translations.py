@@ -81,5 +81,5 @@ def test_every_choice_has_a_text():
     assert options("place") == {*Place, screens.NOT_SENT, screens.EACH}
     assert options("rain_reset") == {screens.MIDNIGHT, screens.OTHER}
     assert options("gauge") == {screens.NOT_SENT}
-    assert options("reason") == {*Reason, "left_out"}
+    assert options("reason") == {*Reason, "refused", "other_gauge", "left_out"}
     assert options("summary") == {"public", "private", screens.NOT_SENT}

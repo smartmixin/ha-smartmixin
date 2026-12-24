@@ -83,6 +83,7 @@ _BY_DEVICE_CLASS: Final = {
     "carbon_dioxide": Kind.CO2,
     "moisture": Kind.SOIL_MOISTURE,
 }
+DEVICE_CLASSES: Final = (*_BY_DEVICE_CLASS, "precipitation")
 _UV_UNITS: Final = frozenset({"UV index", "Index", "index", "UV", "UVI"})
 
 
