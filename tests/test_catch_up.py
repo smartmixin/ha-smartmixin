@@ -343,3 +343,27 @@ async def test_states_that_the_database_gives_in_any_order(
     await station.load(wait=False)
     await advance(30)
     assert [r["fields"]["rain"] for r in server.records] == [0.2, 0.4]
+
+
+async def test_rain_just_before_the_end_of_a_window(
+    hass, server, station, past, advance, monkeypatch
+):
+    """The recorder is read in pieces: a tip in the last second of one is in a record that the
+    next piece finishes."""
+    monkeypatch.setattr(history, "WINDOW_S", 3600)
+    await past(
+        [
+            (-7300, "rain", 100.0),
+            (-5000, "temperature", 1),
+            (-3601, "rain", 100.6),
+            (-1800, "temperature", 2),
+        ]
+    )
+    server.state["newest"] = NOW - 7200
+    await station.load(wait=False)
+    await advance(30)
+    assert [(r["time"] - NOW, r["fields"]["rain"]) for r in server.records] == [
+        (-5000, 0.0),
+        (-3601, 0.6),
+        (-1800, 0.0),
+    ]
