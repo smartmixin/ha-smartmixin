@@ -119,14 +119,14 @@ def _read(
 def _there_are(
     hass: HomeAssistant, entity_ids: Iterable[str], start: float, end: float
 ) -> Hours | None:
-    """The hours that start from ``start`` and before ``end``, from the first one there is to
-    the last. In the recorder's executor."""
+    """The whole hours between ``start`` and ``end``, from the first one there is to the last.
+    In the recorder's executor."""
     with session_scope(hass=hass, read_only=True) as session:
         first, last = (
             session.query(func.min(Statistics.start_ts), func.max(Statistics.start_ts))
             .join(StatisticsMeta, Statistics.metadata_id == StatisticsMeta.id)
             .filter(StatisticsMeta.statistic_id.in_(list(entity_ids)))
-            .filter(Statistics.start_ts >= start, Statistics.start_ts < end)
+            .filter(Statistics.start_ts >= start, Statistics.start_ts <= end - HOUR_S)
             .one()
         )
     return None if first is None else Hours(first, last + HOUR_S)

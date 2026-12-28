@@ -199,9 +199,24 @@ def oldest_state(hass: HomeAssistant) -> float | None:
 
 
 async def async_written(hass: HomeAssistant) -> None:
-    """Waits for what happened just now, still on its way to the database."""
+    """Waits for what happened just now, still on its way to the database. Raises TimeoutError."""
     async with asyncio.timeout(WRITTEN_TIMEOUT_S):
         await get_instance(hass).async_block_till_done()
+
+
+async def async_read_window(
+    hass: HomeAssistant,
+    entities: Mapping[str, str],
+    counters: Collection[str],
+    current: Mapping[str, Current],
+    start: float,
+    end: float,
+    now: float,
+    max_age_s: float,
+) -> Window:
+    """One window of the past, by itself. As ``async_read``, with ``current`` at ``now``."""
+    gap = _Gap(entities, counters, current, now, max_age_s)
+    return await get_instance(hass).async_add_executor_job(_read, hass, gap, start, end, True)
 
 
 async def async_read(
@@ -216,9 +231,8 @@ async def async_read(
     """What was seen after ``start`` and up to ``end``. ``entities``: the registry's id by
     entity_id. ``counters``: the entity_ids of those that count; the others are away once they
     have said nothing for ``max_age_s``. With a clock behind ``start``, still says how the
-    entities were then. Raises what the database raises, and TimeoutError."""
+    entities were then. After ``async_written``. Raises what the database raises."""
     recorder = get_instance(hass)
-    await async_written(hass)
     gap = _Gap(entities, counters, current, end, max_age_s)
     is_first = True
     while is_first or start < end:

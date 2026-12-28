@@ -6,7 +6,21 @@ All notable changes to this integration are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Past readings: what Home Assistant's recorder has in detail, and before that one average an
+  hour from its long-term statistics, as far back as they go. For a new station and for one that
+  already has readings, whose past is sent between the live uploads. The summary asks for it; a
+  station added with the first beta gets it from "Configure".
+
+### Changed
+
+- An outage longer than what the recorder keeps is filled with hourly averages.
+
 ### Fixed
+
+- The first rain after a dry spell longer than what the recorder keeps was not counted when it
+  fell while Home Assistant or SmartMixin was away.
 
 - On a slow internet connection, sending what the recorder kept during an outage could be cut
   short and start again without end.

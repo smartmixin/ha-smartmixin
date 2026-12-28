@@ -7,90 +7,17 @@ from itertools import pairwise
 from pathlib import Path
 
 import pytest
-from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.models import StatisticMeanType
-from homeassistant.components.recorder.statistics import async_import_statistics
-from homeassistant.components.recorder.tasks import SynchronizeTask
-from homeassistant.util import dt as dt_util
 
 from custom_components.smartmixin import hours as module
 from custom_components.smartmixin.builder import Source
 from custom_components.smartmixin.hours import async_read_hours
 
 from .conftest import LOADS_THE_INTEGRATION
-from .conftest_uploads import NOW, rain
+from .conftest_uploads import DAY, HOUR, NOW, rain
 
 pytestmark = LOADS_THE_INTEGRATION
 SPEC = Path(__file__).parent / "fixtures" / "backend" / "homeassistant-spec"
-HOUR, DAY = 3600, 24 * 3600
-CLASSES = {
-    "°C": "temperature",
-    "°F": "temperature",
-    "mm": "distance",
-    "in": "distance",
-    "km/h": "speed",
-    "m/s": "speed",
-    "hPa": "pressure",
-}
-
-
-@pytest.fixture
-def hourly(hass, recorder_mock):
-    """Statistics of an entity: ``{start of the hour: {"mean": …} or {"sum": …, "state": …}}``."""
-
-    async def add(entity_id, unit, hours, mean=StatisticMeanType.ARITHMETIC):
-        counts = any("sum" in hour for hour in hours.values())
-        async_import_statistics(
-            hass,
-            {
-                "source": "recorder",
-                "statistic_id": entity_id,
-                "name": None,
-                "unit_of_measurement": unit,
-                "unit_class": CLASSES.get(unit),
-                "mean_type": StatisticMeanType.NONE if counts else mean,
-                "has_sum": counts,
-            },
-            [{"start": dt_util.utc_from_timestamp(at), **row} for at, row in hours.items()],
-        )
-        # async_block_till_done does not wait for what is being done.
-        done = hass.loop.create_future()
-        get_instance(hass).queue_task(SynchronizeTask(done))
-        await done
-
-    return add
-
-
-@pytest.fixture
-async def garden(hourly, sensors):
-    """Three hours of a garden, thirty days ago, with one hour without Home Assistant, then the
-    last one that the recorder does not have in full."""
-    first = NOW - 30 * DAY
-    temperature, gauge = (sensors.entities[n].entity_id for n in ("temperature", "rain"))
-    await hourly(
-        temperature,
-        "°C",
-        {first + h * HOUR: {"mean": 10 + h, "min": 0, "max": 99} for h in (0, 1, 3)}
-        | {NOW - 3 * HOUR: {"mean": 1.5}},
-    )
-    await hourly(
-        gauge,
-        "mm",
-        {
-            first: {"sum": 1.4, "state": 100.4},
-            first + HOUR: {"sum": 2.0, "state": 101.0},
-            first + 3 * HOUR: {"sum": 2.0, "state": 101.0},
-            NOW - 3 * HOUR: {"sum": 4.0, "state": 103.0},
-        },
-    )
-    return first
-
-
-@pytest.fixture
-def with_the_past(hass, station):
-    hass.config_entries.async_update_entry(
-        station, options={**station.options, "past_readings": True}
-    )
 
 
 async def test_the_hours_then_the_details_then_live(
