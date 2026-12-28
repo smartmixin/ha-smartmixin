@@ -24,6 +24,7 @@ from pytest_homeassistant_custom_component.common import (
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMockResponse
 
 from custom_components.smartmixin import contract
+from custom_components.smartmixin import past as past_readings
 from custom_components.smartmixin import uploader as module
 from custom_components.smartmixin.const import DOMAIN
 
@@ -96,8 +97,9 @@ def server(aioclient_mock, server_state, freezer):
 
 @pytest.fixture
 async def recorder_answers(hass, recorder_mock, monkeypatch):
-    """Waits for the recorder. It answers from threads of its own, in real time, while the time
-    of the tests is not: on a slow machine, minutes would pass before a read ends."""
+    """Waits for the recorder, and for what is made of its answers. Both come from other threads,
+    in real time, while the time of the tests is not: on a slow machine, minutes would pass
+    before a read ends."""
     asked = set()
     execute, written = recorder_mock.async_add_executor_job, recorder_mock.async_block_till_done
 
@@ -115,6 +117,16 @@ async def recorder_answers(hass, recorder_mock, monkeypatch):
         finally:
             asked.discard(waiting)
 
+    calculate = hass.async_add_executor_job
+
+    def ask_for_records(target, *args):
+        answer = calculate(target, *args)
+        if target is past_readings.rebuild:
+            asked.add(answer)
+            answer.add_done_callback(asked.discard)
+        return answer
+
+    monkeypatch.setattr(hass, "async_add_executor_job", ask_for_records)
     monkeypatch.setattr(recorder_mock, "async_add_executor_job", ask)
     monkeypatch.setattr(recorder_mock, "async_block_till_done", write)
 
