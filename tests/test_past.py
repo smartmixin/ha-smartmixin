@@ -368,3 +368,72 @@ async def test_reads_in_pieces(hass, hourly, monkeypatch):
     assert [r["time"] for r in records] == [NOW - DAY + h * HOUR for h in range(1, 25)]
     # The first hour of each piece goes on from the piece before.
     assert [r["fields"]["rain"] for r in records] == [1.0] * 24
+
+
+async def test_a_dropout_where_the_details_start(
+    server, sensors, hourly, station, with_the_past, past, advance
+):
+    """Two minutes at zero, around the end of the last hour."""
+    await hourly(
+        sensors.entities["rain"].entity_id,
+        "mm",
+        {NOW - h * HOUR: {"sum": 0.0, "state": 40.0} for h in range(4, 50)}
+        | {NOW - 3 * HOUR: {"sum": 0.0, "state": 0.0}},
+    )
+    await past(
+        [
+            (-3 * HOUR + 60, "temperature", 1),
+            (-3 * HOUR + 61, "rain", 40.0),
+            (-2 * HOUR - 60, "rain", 0.0),
+            (-2 * HOUR + 60, "rain", 40.0),
+            (-600, "rain", 40.2),
+        ]
+    )
+    await station.load(wait=False)
+    await advance(90)
+    assert rain(server) == 0.2
+
+
+async def test_a_dropout_of_hours_at_the_edge_of_a_piece(hass, hourly, monkeypatch):
+    levels = [40, 40, 40, 0, 0, 0, 40, 40.2]
+    first = NOW - DAY
+    await hourly(
+        "sensor.gauge",
+        "mm",
+        {first + h * HOUR: {"sum": 0.0, "state": float(v)} for h, v in enumerate(levels)},
+    )
+    for piece in range(1, 10):
+        monkeypatch.setattr(module, "PIECE_S", piece * HOUR)
+        records = [
+            record
+            async for some in async_read_hours(
+                hass, {"sensor.gauge": "gauge"}, [Source("gauge", "rain")], first, NOW
+            )
+            for record in some
+        ]
+        assert round(sum(r.fields.get("rain", 0) for r in records), 3) == 0.2, piece
+
+
+@pytest.mark.parametrize("ahead", [HOUR, 300 * DAY])
+async def test_a_station_added_while_the_clock_was_ahead(
+    server, sensors, station, past, advance, ahead
+):
+    object.__setattr__(station, "created_at", dt_util.utc_from_timestamp(NOW + ahead))
+    server.state |= {"newest": NOW - 600, "oldest": NOW - 900 * DAY}
+    await past([(-HOUR, "temperature", 5)])
+    await station.load(wait=False)
+    for minute in range(5):
+        sensors("temperature", minute)
+        await advance(60)
+    assert len(server.records) >= 4
+
+
+async def test_a_used_station_no_further_back_than_the_server_takes(
+    server, station, with_the_past, garden, past, advance
+):
+    server.state |= {"newest": garden, "oldest": garden - DAY, "backfill_max_days": 10}
+    await past([(-2 * HOUR, "temperature", 5)])
+    await station.load(wait=False)
+    await advance(60)
+    assert server.records
+    assert min(r["time"] for r in server.records) > NOW - 10 * DAY

@@ -117,6 +117,7 @@ class Uploader:
         self._queue: deque[Record] = deque()
         # Of the past, the most recent first.
         self._past: AsyncIterator[list[Record]] | None = None
+        self._is_past_unread = False
         self._reading: asyncio.Task[list[Record]] | None = None
         self._before: deque[Record] = deque()
         self._before_records = BEFORE_RECORDS
@@ -396,10 +397,12 @@ class Uploader:
         return None
 
     def _start_of_catch_up(self, state: ServerState) -> float:
+        start = max(state.newest or 0, self._start_of_the_past(state))
         if self._entry.options.get(CONF_PAST_READINGS):
-            return self._start_of_the_past(state) if state.newest is None else state.newest
+            return start
         # Not what happened before the user added the station, even when it has older readings.
-        return max(state.newest or 0, self._entry.created_at.timestamp())
+        # The clock may have been ahead then.
+        return max(start, min(self._entry.created_at.timestamp(), self._started_at))
 
     def _start_of_the_past(self, state: ServerState) -> float:
         days = state.backfill_max_days
@@ -442,6 +445,8 @@ class Uploader:
                         refresh_s = STATE_REFRESH_S
                     self._max_records = state.max_records
                     self._builder.floor_s = state.min_record_interval_s
+                    if self._is_past_unread:
+                        self._look_before(state)
             stop = await self._async_drain(state)
             if stop is not None:
                 return stop
@@ -450,6 +455,7 @@ class Uploader:
     def _forget_the_past(self) -> None:
         self._before.clear()
         self._past = None
+        self._is_past_unread = False
         if self._reading is not None:
             self._reading.cancel()
             self._reading = None
@@ -506,7 +512,8 @@ class Uploader:
         try:
             self._before.extend(reading.result())
         except Exception:
-            # Tried again at the next start.
+            # Tried again once the server has said where it stands, or at the next start.
+            self._is_past_unread = True
             _LOGGER.exception("%s: the past readings cannot be read", self._entry.title)
         if not self._before:
             self._past = None

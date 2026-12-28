@@ -10,8 +10,11 @@ from itertools import pairwise
 from zoneinfo import ZoneInfo
 
 import pytest
+from homeassistant.components.recorder.tasks import PurgeTask
+from homeassistant.util import dt as dt_util
 
 from custom_components.smartmixin import past as module
+from custom_components.smartmixin import uploader
 from custom_components.smartmixin.api import Action, ActionKind, Outcome, SmartMixinClient
 from custom_components.smartmixin.builder import Observation, Record, RecordBuilder, Source
 from custom_components.smartmixin.history import Window
@@ -333,3 +336,100 @@ def test_the_end_of_a_piece_keeps_the_strongest_gust():
     builder = RecordBuilder(sources, zone=ZoneInfo("UTC"), previous_time=1000)
     seen = [Observation(1020, "g", "9", "m/s"), Observation(1025, "g", "4", "m/s")]
     assert rebuild(builder, Window([], seen, 1028)) == [Record(1028, 28, {"wind_gust": 9.0})]
+
+
+EDGE = -HOUR - 15 - module.WINDOW_S  # where the first window of the past starts
+
+
+@pytest.mark.parametrize("away", [0, 1000, -1000])
+async def test_a_dropout_at_the_edge_of_a_window(used, station, with_the_past, past, advance, away):
+    """What the counter showed before the window is remembered, not only its last value."""
+    at = EDGE + away
+    await past(
+        [
+            (at - 2 * HOUR, "rain", 40.0),
+            (at - 30, "rain", 0.0),
+            (at + 30, "rain", 40.0),
+            (-1.5 * HOUR, "rain", 40.2),
+        ]
+    )
+    await station.load(wait=False)
+    await advance(180)
+    assert rain(used) == 0.2
+
+
+async def test_a_reset_at_the_edge_of_a_window(used, station, with_the_past, past, advance):
+    await past(
+        [
+            (EDGE - 2 * HOUR, "rain", 40.0),
+            (EDGE - HOUR, "rain", 41.0),
+            (EDGE - 30, "rain", 0.0),
+            (EDGE + 600, "rain", 0.4),
+            (EDGE + HOUR, "rain", 1.0),
+        ]
+    )
+    await station.load(wait=False)
+    await advance(180)
+    assert rain(used) == 2.0
+
+
+async def test_a_gauge_that_wavers_for_days(used, station, with_the_past, past, advance):
+    states = [
+        (at, "rain", 98.5 if i // 5 % 2 else 100.0)
+        for i, at in enumerate(range(-4 * DAY, -2 * HOUR, 600))
+    ]
+    await past(states)
+    await station.load(wait=False)
+    await advance(300)
+    assert len(below(used)) > 100
+    assert rain(used) == 0
+
+
+async def test_the_recorder_purges_while_the_past_is_sent(
+    hass, recorder_mock, used, sensors, hourly, station, with_the_past, past, advance, monkeypatch
+):
+    """The hours take over from where the details stopped."""
+    await hourly(
+        sensors.entities["temperature"].entity_id,
+        "°C",
+        {NOW - h * HOUR: {"mean": h} for h in range(1, 100)},
+    )
+    await past([(-h * HOUR / 2, "temperature", h) for h in range(3, 120)])
+    post, purged = SmartMixinClient.async_post, []
+
+    async def purge(client, body):
+        if not purged:
+            purged.append(True)
+            before = dt_util.utc_from_timestamp(NOW - 36 * HOUR)
+            recorder_mock.queue_task(PurgeTask(before, False, False))
+            await recorder_mock.async_block_till_done()
+        return await post(client, body)
+
+    monkeypatch.setattr(SmartMixinClient, "async_post", purge)
+    await station.load(wait=False)
+    await advance(300)
+    assert min(below(used)) == NOW - 98 * HOUR
+    assert below(used) == sorted(set(below(used)), reverse=True)
+    assert max(a - b for a, b in pairwise(below(used))) <= HOUR
+
+
+async def test_a_past_that_could_not_be_read_is_read_later(
+    used, sensors, station, with_the_past, past, advance, monkeypatch
+):
+    read, failed = module.async_read_window, []
+
+    async def fail_once(*args):
+        if not failed:
+            failed.append(True)
+            raise OSError("the database is locked")
+        return await read(*args)
+
+    monkeypatch.setattr(module, "async_read_window", fail_once)
+    monkeypatch.setattr(uploader, "STATE_REFRESH_S", 300)
+    await past([(-2 * HOUR, "temperature", 1)])
+    await station.load(wait=False)
+    await advance(120)
+    assert failed
+    assert below(used) == []
+    await advance(400)
+    assert below(used) == [NOW - 2 * HOUR]

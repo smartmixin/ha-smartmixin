@@ -33,8 +33,8 @@ HOUR_S: Final = 3600
 PIECE_S = 2 * contract.MAX_RECORDS * HOUR_S
 # How far back to look for the last total of a counter.
 LOOK_BACK_S: Final = 24 * HOUR_S
-# How many totals a counter needs to go on: a reset may be held for one.
-TOTALS_BEFORE: Final = 3
+# How many totals a counter needs to go on: it may have shown 0 for some hours.
+TOTALS_BEFORE: Final = 6
 
 type Column = Literal["mean", "max", "state"]
 

@@ -26,6 +26,9 @@ WINDOW_S = 6 * 3600
 # How far back to look for the last value of a counter that was away. Beyond, what it rose by
 # meanwhile belongs to no known day.
 LOOK_BACK_S = 24 * 3600
+# How far back to follow a counter, for what it shows next to be judged as if it had been followed
+# all along: a dropout, a reset not confirmed yet, a level that wavers.
+COUNTERS_BEFORE_S = 6 * 3600
 # When one of its commits fails, the recorder forgets those who wait for it. Long enough for
 # Home Assistant to finish starting: it writes nothing before.
 WRITTEN_TIMEOUT_S: Final = 600
@@ -41,7 +44,8 @@ class Current(NamedTuple):
 
 
 class Window(NamedTuple):
-    # As the entities were at its start; only for the first one.
+    # As the entities were at its start, and what the counters showed before; only for the first
+    # one.
     before: list[Observation]
     seen: list[Observation]
     until: float
@@ -101,6 +105,10 @@ def _read(hass: HomeAssistant, gap: _Gap, start: float, end: float, is_first: bo
             ]
         if not is_first:
             continue
+        if entity_id in counters:
+            at_start = state_changes_during_period(
+                hass, dt_util.utc_from_timestamp(start - COUNTERS_BEFORE_S), after, entity_id
+            ).get(entity_id, [])
         known = [observation(entity_id, state) for state in at_start]
         if entity_id in counters and not any(_is_number(o.state) for o in known):
             earlier = state_changes_during_period(

@@ -61,21 +61,25 @@ async def async_read_before(
     ``history.async_read``."""
     sources, zone = list(sources), ZoneInfo(hass.config.time_zone)
     end = oldest - floor_s
-    hours = await async_hours(hass, entities, start, end)
     details = oldest_state(hass)
+    hours = await async_hours(hass, entities, start, end)
     # A record from before the seam is an hour: the details would say it again.
-    if details is not None and (hours is None or oldest > seam(details)):
+    while details is not None and (hours is None or end + floor_s > seam(details)):
         first = int(max(hours.end if hours else start, details - 1))
-        while end > first:
-            stop, end = end, max(first, end - WINDOW_S)
-            window = await async_read_window(
-                hass, entities, counters, current, end, stop, now, max_age_s
-            )
-            # Nothing comes before the first state of all.
-            previous = None if hours is None and end == first else end
-            builder = RecordBuilder(sources, zone=zone, previous_time=previous, floor_s=floor_s)
-            if records := await hass.async_add_executor_job(rebuild, builder, window):
-                yield records[::-1]
+        if end <= first:
+            break
+        stop, end = end, max(first, end - WINDOW_S)
+        window = await async_read_window(
+            hass, entities, counters, current, end, stop, now, max_age_s
+        )
+        # Nothing comes before the first state of all.
+        previous = None if hours is None and end == first else end
+        builder = RecordBuilder(sources, zone=zone, previous_time=previous, floor_s=floor_s)
+        if records := await hass.async_add_executor_job(rebuild, builder, window):
+            yield records[::-1]
+        if (still := oldest_state(hass)) != details:
+            # Sending takes a while, and the recorder forgot some more: the hours have it.
+            details, hours = still, await async_hours(hass, entities, start, end)
     if hours is None:
         return
     end = hours.end

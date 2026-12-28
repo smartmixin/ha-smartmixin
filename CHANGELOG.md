@@ -25,6 +25,8 @@ All notable changes to this integration are documented here. The format follows
   fell while Home Assistant or SmartMixin was away.
 - On a slow internet connection, sending what the recorder kept during an outage could be cut
   short and start again without end.
+- A rain gauge that showed 0 for a moment, just when Home Assistant or SmartMixin came back, could
+  have its whole total counted as rain.
 
 ## [0.1.0-beta.1] - 2026-12-24
 
