@@ -17,6 +17,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from custom_components.smartmixin import contract
 from custom_components.smartmixin.api import (
     RESPONSE_READ_LIMIT,
+    TIMEOUT_S,
     ActionKind,
     SmartMixinClient,
     user_agent,
@@ -273,6 +274,36 @@ async def test_timeout(client, server, monkeypatch):
     release.set()
     assert outcome.kind is ActionKind.BACKOFF
     assert outcome.message
+
+
+async def test_a_large_body_has_the_time_to_go_through(client, server, monkeypatch):
+    """A catch-up over a slow connection: cut at the time of a small one, the same records would
+    be sent again and again, and never arrive."""
+    monkeypatch.setattr("custom_components.smartmixin.api.TIMEOUT_S", 0.1)
+    monkeypatch.setattr("custom_components.smartmixin.api.SLOWEST_UPLOAD", 10_000)
+
+    async def answer(_):
+        await asyncio.sleep(0.5)
+        return web.json_response(COUNTS)
+
+    server.answer = answer
+    assert (await client.async_post(b"x" * 100_000)).kind is ActionKind.OK
+    assert (await client.async_post(b"x" * 100)).kind is ActionKind.BACKOFF
+
+
+async def test_a_large_body_waits_no_longer_for_a_server_that_is_away(client, monkeypatch):
+    timeouts = []
+
+    def request(*_, timeout, **__):
+        timeouts.append(timeout)
+        raise OSError
+
+    monkeypatch.setattr(client, "_session", SimpleNamespace(request=request))
+    await client.async_post(b"x" * 1_000_000)
+    await client.async_get_state()
+    assert timeouts[0].total > 300
+    assert [timeout.sock_connect for timeout in timeouts] == [TIMEOUT_S, TIMEOUT_S]
+    assert timeouts[1].total == TIMEOUT_S
 
 
 async def test_cancellation_goes_through(client, server):

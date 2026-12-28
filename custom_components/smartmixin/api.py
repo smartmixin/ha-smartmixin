@@ -27,7 +27,9 @@ from . import contract
 from .const import PRODUCT
 from .keys import canonicalize_key, key_prefix
 
+# To connect and be answered; a body has its own time besides, down to this many bytes a second.
 TIMEOUT_S: float = 30
+SLOWEST_UPLOAD: float = 2_000
 RESPONSE_READ_LIMIT: Final = 64 * 1024
 MESSAGE_MAX_LENGTH: Final = 200
 
@@ -344,7 +346,9 @@ class SmartMixinClient:
                 headers=headers,
                 # A redirect would take the key to another host.
                 allow_redirects=False,
-                timeout=aiohttp.ClientTimeout(total=TIMEOUT_S),
+                timeout=aiohttp.ClientTimeout(
+                    total=TIMEOUT_S + len(body or b"") / SLOWEST_UPLOAD, sock_connect=TIMEOUT_S
+                ),
             ) as response:
                 status, retry_after = response.status, response.headers.get("Retry-After")
                 raw = await _read_limited(response)
