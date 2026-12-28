@@ -62,6 +62,7 @@ async def test_a_station_that_never_uploaded_starts_now(
     hass,
     server,
     station,
+    just_added,
     past,
     advance,
 ):

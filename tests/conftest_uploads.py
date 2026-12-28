@@ -183,7 +183,8 @@ def sensors(hass):
 
 @pytest.fixture
 async def station(hass, server, sensors, on_the_minute, recorder_answers):
-    """A station that sends a temperature and the rain, loaded. Its uploads fall on minutes."""
+    """A station that sends a temperature and the rain, loaded. Its uploads fall on minutes.
+    Its owner added it long ago."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="Garden",
@@ -199,6 +200,7 @@ async def station(hass, server, sensors, on_the_minute, recorder_answers):
             ],
         },
     )
+    object.__setattr__(entry, "created_at", dt_util.utc_from_timestamp(NOW - 1000 * DAY))
     entry.add_to_hass(hass)
 
     async def load(*, wait=True):
@@ -215,6 +217,11 @@ async def station(hass, server, sensors, on_the_minute, recorder_answers):
     yield entry
     if entry.state is ConfigEntryState.LOADED:
         await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.fixture
+def just_added(station):
+    object.__setattr__(station, "created_at", dt_util.utc_from_timestamp(NOW))
 
 
 @pytest.fixture

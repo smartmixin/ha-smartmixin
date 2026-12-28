@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import random
+import time
 from itertools import pairwise
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from custom_components.smartmixin import past as module
+from custom_components.smartmixin.api import Action, ActionKind, Outcome, SmartMixinClient
 from custom_components.smartmixin.builder import Observation, Record, RecordBuilder, Source
 from custom_components.smartmixin.history import Window
 from custom_components.smartmixin.past import rebuild
@@ -46,10 +50,10 @@ async def test_the_details_then_the_hours(used, station, with_the_past, garden, 
         {"time": NOW - 1.5 * HOUR, "span_s": 720, "fields": {"temperature": 4, "rain": 0.0}},
         {"time": NOW - 1.7 * HOUR, "span_s": 360, "fields": {"temperature": 3, "rain": 0.2}},
         {"time": NOW - 1.8 * HOUR, "span_s": 720, "fields": {"temperature": 3, "rain": 0.0}},
-        {"time": NOW - 2 * HOUR, "span_s": HOUR, "fields": {"temperature": 1.5, "rain": 2.0}},
+        {"time": NOW - 2 * HOUR, "span_s": HOUR, "fields": {"temperature": 1.5, "rain": 0.0}},
         {"time": garden + 4 * HOUR, "span_s": HOUR, "fields": {"temperature": 13, "rain": 0.0}},
         {"time": garden + 2 * HOUR, "span_s": HOUR, "fields": {"temperature": 11, "rain": 0.6}},
-        {"time": garden + HOUR, "span_s": HOUR, "fields": {"temperature": 10, "rain": 1.4}},
+        {"time": garden + HOUR, "span_s": HOUR, "fields": {"temperature": 10}},
     ]
 
 
@@ -122,6 +126,140 @@ async def test_a_refusal_keeps_the_order(
     assert below(used) == sorted(below(used), reverse=True)
 
 
+async def live_every_minute(server, sensors, advance, minutes):
+    """The longest wait between two uploads of live readings."""
+    began = time.time() - NOW
+    for minute in range(minutes * 3):
+        sensors("temperature", minute % 30)
+        await advance(20)
+    at = [began]
+    posts = [t for method, t in server.requests if method == "POST"]
+    for posted, body in zip(posts[-len(server.bodies) :], server.bodies, strict=True):
+        if max(r["time"] for r in body["records"]) >= NOW:
+            at.append(posted)
+    return max(b - a for a, b in pairwise(at))
+
+
+@pytest.fixture
+async def months(hourly, sensors):
+    """More than a hundred days of hours."""
+    await hourly(
+        sensors.entities["temperature"].entity_id,
+        "°C",
+        {NOW - 110 * DAY + h * HOUR: {"mean": 5} for h in range(100 * 24)},
+    )
+
+
+async def test_a_slow_database_does_not_hold_up_the_live_readings(
+    used, sensors, station, with_the_past, past, advance, monkeypatch
+):
+    async def slow(*_, **__):
+        await asyncio.sleep(1200)
+        yield [Record(NOW - DAY, 3600, {"temperature": 5.0})]
+
+    monkeypatch.setattr("custom_components.smartmixin.uploader.async_read_before", slow)
+    await past([(-60, "temperature", 5)])
+    await station.load(wait=False)
+    assert await live_every_minute(used, sensors, advance, 25) <= 80
+    assert below(used) == [NOW - DAY]
+
+
+async def test_a_slow_connection_does_not_hold_up_the_live_readings(
+    used, sensors, months, station, with_the_past, past, advance, monkeypatch, caplog
+):
+    """What it cannot take in time goes in smaller pieces, and without a word."""
+    post, sizes = SmartMixinClient.async_post, []
+
+    async def slow(client, body):
+        records = json.loads(body)["records"]
+        if records[0]["time"] < NOW - HOUR:
+            sizes.append(len(records))
+            await asyncio.sleep(min(len(records), 45))
+            if len(records) > 45:
+                return Outcome(Action(ActionKind.BACKOFF), message="TimeoutError")
+        return await post(client, body)
+
+    monkeypatch.setattr(SmartMixinClient, "async_post", slow)
+    await past([(-60, "temperature", 5)])
+    await station.load(wait=False)
+    caplog.clear()
+    assert await live_every_minute(used, sensors, advance, 30) <= 130
+    assert len(sizes) > 20
+    # A few seconds each, not just what goes through.
+    assert max(sizes[5:]) <= 12
+    assert below(used) == sorted(below(used), reverse=True)
+    assert [r for r in caplog.records if "smartmixin" in r.name and r.levelname != "DEBUG"] == []
+
+
+async def test_a_past_that_is_refused_waits_longer_and_longer(
+    used, sensors, months, station, with_the_past, past, advance, monkeypatch
+):
+    post, tries = SmartMixinClient.async_post, []
+
+    async def refuse(client, body):
+        if json.loads(body)["records"][0]["time"] < NOW - HOUR:
+            tries.append(time.time() - NOW)
+            return Outcome(Action(ActionKind.BACKOFF), status=500, message="HTTP 500")
+        return await post(client, body)
+
+    monkeypatch.setattr(SmartMixinClient, "async_post", refuse)
+    await past([(-60, "temperature", 5)])
+    await station.load(wait=False)
+    assert await live_every_minute(used, sensors, advance, 60) <= 80
+    assert len(tries) <= 8
+
+
+async def test_a_key_revoked_meanwhile(
+    hass, used, sensors, months, station, with_the_past, past, advance
+):
+    await past([(-60, "temperature", 5)])
+    await station.load(wait=False)
+    await advance(10)
+    sent = len(below(used))
+    assert sent
+    used.refuse(401, "unknown_key", times=9, state=True)
+    used.refuse(401, "unknown_key", times=9)
+    await advance(120)
+    assert len(below(used)) == sent
+    assert [flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()] == [
+        "reauth"
+    ]
+
+
+async def test_starts_again_from_what_the_server_has(
+    used, sensors, months, station, with_the_past, past, advance
+):
+    """The live uploads had to: a piece of the past was half sent."""
+    await past([(-60, "temperature", 5)])
+    await station.load(wait=False)
+    await advance(10)
+    used.state["oldest"] = min(below(used))
+    used.refuse(403, "protocol_mismatch")
+    sensors("temperature", 6)
+    await advance(2 * HOUR, step=20)
+    assert below(used) == sorted(set(below(used)), reverse=True)
+    assert len(below(used)) > 1000
+
+
+async def test_an_hour_is_not_said_again_in_detail(
+    used, sensors, hourly, station, with_the_past, past, advance
+):
+    """The oldest record of the server is one of the hours, that the recorder has in detail."""
+    await past([(-3 * HOUR + 600, "rain", 10.0), (-1.5 * HOUR, "rain", 14.0)])
+    await hourly(
+        sensors.entities["rain"].entity_id,
+        "mm",
+        {
+            NOW - 100 * DAY: {"sum": 0.0, "state": 1.0},
+            NOW - 3 * HOUR: {"sum": 0.0, "state": 10.0},
+            NOW - 2 * HOUR: {"sum": 4.0, "state": 14.0},
+        },
+    )
+    await station.load(wait=False)
+    await advance(90)
+    assert [r["time"] - NOW for r in used.records if r["time"] < NOW - HOUR] == [-2 * HOUR]
+
+
 async def test_a_past_that_cannot_be_read_stops_nothing(
     hass, used, sensors, station, with_the_past, past, advance, monkeypatch, caplog
 ):
@@ -166,6 +304,14 @@ async def test_pieces_say_the_same_as_the_whole(
     assert rain(used) == round(level - 100.0, 1)
 
 
+async def test_the_first_state_of_all_is_a_start(used, station, with_the_past, past, advance):
+    """What the gauge rose by a few seconds later is rain."""
+    await past([(-3 * HOUR, "rain", 100.0), (-3 * HOUR + 8, "rain", 100.4)])
+    await station.load(wait=False)
+    await advance(90)
+    assert rain(used) == 0.4
+
+
 def test_the_end_of_a_piece_joins_the_last_record():
     """Seen ten seconds after a record: too soon for one of its own, and the next piece has been
     sent already."""
@@ -180,3 +326,10 @@ def test_the_end_of_a_piece_joins_the_last_record():
     assert rebuild(builder, Window(before, seen, 1032)) == [
         Record(1032, 32, {"temperature": 1.0, "rain": 0.6})
     ]
+
+
+def test_the_end_of_a_piece_keeps_the_strongest_gust():
+    sources = [Source("g", "wind_gust")]
+    builder = RecordBuilder(sources, zone=ZoneInfo("UTC"), previous_time=1000)
+    seen = [Observation(1020, "g", "9", "m/s"), Observation(1025, "g", "4", "m/s")]
+    assert rebuild(builder, Window([], seen, 1028)) == [Record(1028, 28, {"wind_gust": 9.0})]

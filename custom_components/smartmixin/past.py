@@ -15,7 +15,7 @@ from homeassistant.core import HomeAssistant
 from . import contract
 from .builder import Record, RecordBuilder, Source, replay
 from .history import Current, Window, async_read_window, oldest_state
-from .hours import PIECE_S, async_hours, async_read_hours
+from .hours import PIECE_S, async_hours, async_read_hours, seam
 
 WINDOW_S: int = 6 * 3600
 
@@ -63,8 +63,9 @@ async def async_read_before(
     end = oldest - floor_s
     hours = await async_hours(hass, entities, start, end)
     details = oldest_state(hass)
-    if details is not None:
-        first = int(hours.end if hours else max(start, details - 1))
+    # A record from before the seam is an hour: the details would say it again.
+    if details is not None and (hours is None or oldest > seam(details)):
+        first = int(max(hours.end if hours else start, details - 1))
         while end > first:
             stop, end = end, max(first, end - WINDOW_S)
             window = await async_read_window(
@@ -73,7 +74,7 @@ async def async_read_before(
             # Nothing comes before the first state of all.
             previous = None if hours is None and end == first else end
             builder = RecordBuilder(sources, zone=zone, previous_time=previous, floor_s=floor_s)
-            if records := rebuild(builder, window):
+            if records := await hass.async_add_executor_job(rebuild, builder, window):
                 yield records[::-1]
     if hours is None:
         return

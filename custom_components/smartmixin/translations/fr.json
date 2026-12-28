@@ -89,7 +89,7 @@
           "past_readings": "Envoyer aussi les mesures passées"
         },
         "data_description": {
-          "past_readings": "Home Assistant en a déjà : toutes les mesures des derniers jours (dix, sauf si vous l’avez changé) et, avant, une moyenne par heure, aussi loin qu’elles remontent. Les mesures extérieures passées sont publiques elles aussi."
+          "past_readings": "Home Assistant en a déjà : toutes les mesures des derniers jours (dix, sauf si vous l’avez changé) et, avant, une moyenne par heure, aussi loin qu’elles remontent. Les mesures extérieures passées sont publiques elles aussi, comme si chaque capteur avait toujours été là où il est maintenant."
         }
       }
     },
@@ -172,7 +172,7 @@
           "past_readings": "Envoyer aussi les mesures passées"
         },
         "data_description": {
-          "past_readings": "Home Assistant en a déjà : toutes les mesures des derniers jours (dix, sauf si vous l’avez changé) et, avant, une moyenne par heure, aussi loin qu’elles remontent. Les mesures extérieures passées sont publiques elles aussi."
+          "past_readings": "Home Assistant en a déjà : toutes les mesures des derniers jours (dix, sauf si vous l’avez changé) et, avant, une moyenne par heure, aussi loin qu’elles remontent. Les mesures extérieures passées sont publiques elles aussi, comme si chaque capteur avait toujours été là où il est maintenant."
         }
       }
     },

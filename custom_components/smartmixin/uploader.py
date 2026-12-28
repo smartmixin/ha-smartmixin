@@ -72,6 +72,9 @@ TIMER_MAX_S: Final = 60
 NEW_ENTITIES_S: Final = 10
 # Failures of the database in a row before it is the user's business.
 ERRORS_BEFORE_ISSUE: Final = 3
+# The past is sent in requests that take less than this, for the live ones to leave in time.
+BEFORE_REQUEST_S: Final = 10
+BEFORE_RECORDS: Final = 100
 
 
 def spread(entry_id: str, interval: int) -> int:
@@ -113,7 +116,12 @@ class Uploader:
         self._current: dict[str, Current] = {}
         self._queue: deque[Record] = deque()
         # Of the past, the most recent first.
+        self._past: AsyncIterator[list[Record]] | None = None
+        self._reading: asyncio.Task[list[Record]] | None = None
         self._before: deque[Record] = deque()
+        self._before_records = BEFORE_RECORDS
+        self._before_failures = 0
+        self._before_at = 0.0
         self._is_full = False
         self._max_records = 0
         self._failures = 0
@@ -282,6 +290,7 @@ class Uploader:
                 await asyncio.sleep(self._wait_after_error(error))
             state = None
         self._stop_timer()
+        self._forget_the_past()
         self._builder = None
         self._entry.async_start_reauth(self._hass)
 
@@ -300,6 +309,7 @@ class Uploader:
     def _start_over(self) -> None:
         """Before asking the server: what is seen from now on waits for its answer."""
         self._stop_timer()
+        self._forget_the_past()
         self._builder = None
         self._queue.clear()
         self._is_full = False
@@ -330,9 +340,11 @@ class Uploader:
     async def _async_catch_up(self, state: ServerState) -> bool | None:
         """Sends what the recorder kept since the last record the server has, then makes the
         builder of the live states, from where it stands. None: go on. Else as ``_async_drain``."""
-        previous, start = state.newest, self._start_of_catch_up(state)
+        start = self._start_of_catch_up(state)
+        previous = None if state.newest is None else max(state.newest, int(start))
         await async_written(self._hass)
-        if hours := await async_hours(self._hass, self._entities, start, self._started_at):
+        # More than once: it takes minutes, and the recorder may forget a day of details meanwhile.
+        while hours := await async_hours(self._hass, self._entities, start, self._started_at):
             async for records in async_read_hours(
                 self._hass, self._entities, self._sources, *hours
             ):
@@ -342,7 +354,7 @@ class Uploader:
                 if stop is not None:
                     return stop
             start = hours.end
-        elif state.newest is None:
+        if previous is None:
             # Nothing before, not even how the entities were.
             start = max(start, (oldest_state(self._hass) or self._started_at) - 1)
         builder = RecordBuilder(
@@ -384,12 +396,10 @@ class Uploader:
         return None
 
     def _start_of_catch_up(self, state: ServerState) -> float:
-        if state.newest is not None:
-            return state.newest
         if self._entry.options.get(CONF_PAST_READINGS):
-            return self._start_of_the_past(state)
-        # What happened before the user added the station is another matter.
-        return self._entry.created_at.timestamp()
+            return self._start_of_the_past(state) if state.newest is None else state.newest
+        # Not what happened before the user added the station, even when it has older readings.
+        return max(state.newest or 0, self._entry.created_at.timestamp())
 
     def _start_of_the_past(self, state: ServerState) -> float:
         days = state.backfill_max_days
@@ -407,15 +417,14 @@ class Uploader:
     async def _async_send(self, state: ServerState) -> bool:
         """Sends the live records as they come, until ``_async_drain`` says to stop."""
         assert self._builder is not None
-        past = self._read_before(state)
+        self._look_before(state)
         # Not the time of the day, which may be corrected meanwhile.
         refreshed_at = time.monotonic()
         refresh_s = STATE_RETRY_S if self._clock_is_wrong else STATE_REFRESH_S
         while True:
             next_at = time.monotonic() + self._until_next_upload(state.post_interval_s)
-            stop = await self._async_send_before(past, state, next_at)
-            if stop is not None:
-                return stop
+            if not await self._async_send_before(state, next_at):
+                return False
             await asyncio.sleep(max(next_at - time.monotonic(), 0))
             latest = max(time.time(), state.newest or 0) + CLOCK_TOLERANCE_S
             if (self._builder.previous_time or 0) > latest:
@@ -437,12 +446,21 @@ class Uploader:
             if stop is not None:
                 return stop
 
-    def _read_before(self, state: ServerState) -> AsyncIterator[list[Record]] | None:
-        """What came before the oldest record that the server has, if the user wants it."""
+    @callback
+    def _forget_the_past(self) -> None:
         self._before.clear()
+        self._past = None
+        if self._reading is not None:
+            self._reading.cancel()
+            self._reading = None
+
+    @callback
+    def _look_before(self, state: ServerState) -> None:
+        """What came before the oldest record that the server has, if the user wants it."""
+        self._forget_the_past()
         if state.oldest is None or not self._entry.options.get(CONF_PAST_READINGS):
-            return None
-        return async_read_before(
+            return
+        self._past = async_read_before(
             self._hass,
             self._entities,
             self._sources,
@@ -455,34 +473,93 @@ class Uploader:
             max_age_s=MAX_AGE_S,
         )
 
-    async def _async_send_before(
-        self, past: AsyncIterator[list[Record]] | None, state: ServerState, until: float
-    ) -> bool | None:
-        """Sends some of the past while there is nothing else to do. As ``_async_drain``."""
-        while past is not None and time.monotonic() + state.min_post_interval_s < until:
-            if not self._before:
-                try:
-                    self._before.extend(await anext(past, ()))
-                except Exception:
-                    # Tried again at the next start. The live uploads do not depend on it.
-                    _LOGGER.exception("%s: the past readings cannot be read", self._entry.title)
-                    return None
-                if not self._before:
-                    return None
-            await asyncio.sleep(state.min_post_interval_s)
-            action = await self._async_send_one(self._before)
-            if action.kind is ActionKind.REAUTH:
+    async def _async_send_before(self, state: ServerState, until: float) -> bool:
+        """Sends some of the past while there is nothing else to do. False: the key is refused.
+        Whatever else happens to it, the live uploads go on: they come first, and say what is
+        wrong."""
+        while not self._failures and (self._before or await self._async_read_more(until)):
+            at = max(self._before_at, time.monotonic() + state.min_post_interval_s)
+            if at >= until:
+                break
+            await asyncio.sleep(at - time.monotonic())
+            if not await self._async_send_one_before():
                 return False
-            await asyncio.sleep(action.wait)
-            if action.kind is ActionKind.BLOCK:
-                return True
-        return None
+        return True
+
+    async def _async_read_more(self, until: float) -> bool:
+        """Whether there is more to send by then. The database may be slow: what it reads is for
+        the next time."""
+        if self._past is None:
+            return False
+        if self._reading is None:
+
+            async def read(past: AsyncIterator[list[Record]]) -> list[Record]:
+                return await anext(past, [])
+
+            self._reading = self._entry.async_create_background_task(
+                self._hass, read(self._past), "smartmixin past"
+            )
+        await asyncio.wait({self._reading}, timeout=max(until - time.monotonic(), 0))
+        if not self._reading.done():
+            return False
+        reading, self._reading = self._reading, None
+        try:
+            self._before.extend(reading.result())
+        except Exception:
+            # Tried again at the next start.
+            _LOGGER.exception("%s: the past readings cannot be read", self._entry.title)
+        if not self._before:
+            self._past = None
+        return bool(self._before)
+
+    async def _async_send_one_before(self) -> bool:
+        """One request of the past, as large as the connection takes in a few seconds. False:
+        the key is refused."""
+        size = min(self._before_records, self._max_records)
+        body, batch = next(encode_batches(self._before, max_records=size))
+        began = time.monotonic()
+        outcome = await self._client.async_post(body)
+        took = time.monotonic() - began
+        kind = outcome.kind
+        if kind is ActionKind.REAUTH:
+            return False
+        is_too_large = kind is ActionKind.SPLIT and len(batch) > 1
+        if kind in (ActionKind.OK, ActionKind.SKIP) or (
+            kind is ActionKind.SPLIT and outcome.code and not is_too_large
+        ):
+            for _ in batch:
+                self._before.popleft()
+            if kind is not ActionKind.OK:
+                self._say_refused(batch, outcome)
+            self._before_failures = 0
+            if took > BEFORE_REQUEST_S:
+                self._before_records = max(len(batch) // 2, 1)
+            elif took < BEFORE_REQUEST_S / 4 and len(batch) == size:
+                self._before_records = 2 * size
+            return True
+        self._before_records = max(len(batch) // 2, 1)
+        if is_too_large and outcome.code:
+            return True
+        self._before_failures += 1
+        wait = max(outcome.wait, _backoff(self._before_failures))
+        self._before_at = time.monotonic() + wait
+        _LOGGER.debug("%s: the past waits %d s (%s)", self._entry.title, wait, outcome.message)
+        return True
+
+    def _say_refused(self, batch: list[Record], outcome: Outcome) -> None:
+        _LOGGER.warning(
+            "%s: SmartMixin refused %d records from %s (%s); they are not sent again",
+            self._entry.title,
+            len(batch),
+            datetime.fromtimestamp(min(r.time for r in batch)).isoformat(sep=" "),
+            outcome.message or f"HTTP {outcome.status}",
+        )
 
     async def _async_drain(self, state: ServerState) -> bool | None:
         """Sends the queue. None: done. True: start again from ``/state``. False: the key is
         refused."""
         while self._queue:
-            action = await self._async_send_one(self._queue)
+            action = await self._async_send_one()
             if action.kind is ActionKind.REAUTH:
                 return False
             if action.kind is ActionKind.OK:
@@ -498,10 +575,10 @@ class Uploader:
     def _until_next_upload(self, interval: int) -> float:
         return interval - (time.time() - spread(self._entry.entry_id, interval)) % interval
 
-    async def _async_send_one(self, queue: deque[Record]) -> Action:
-        """One request, with the first records. What to do next: OK to go on, REAUTH, or a
+    async def _async_send_one(self) -> Action:
+        """One request, with the oldest records. What to do next: OK to go on, REAUTH, or a
         wait."""
-        body, batch = next(encode_batches(queue, max_records=self._max_records))
+        body, batch = next(encode_batches(self._queue, max_records=self._max_records))
         outcome = await self._client.async_post(body)
         kind = outcome.kind
         if kind is ActionKind.SPLIT and len(batch) > 1:
@@ -515,18 +592,12 @@ class Uploader:
             return Action(ActionKind.BACKOFF, self._wait_after(outcome, is_post=True))
         if kind in (ActionKind.OK, ActionKind.SKIP, ActionKind.SPLIT):
             for _ in batch:
-                queue.popleft()
+                self._queue.popleft()
             if kind is ActionKind.OK:
                 self._note_success(is_post=True)
                 self._note_counts(outcome.body or {})
             else:
-                _LOGGER.warning(
-                    "%s: SmartMixin refused %d records from %s (%s); they are not sent again",
-                    self._entry.title,
-                    len(batch),
-                    datetime.fromtimestamp(batch[0].time).isoformat(sep=" "),
-                    outcome.message or f"HTTP {outcome.status}",
-                )
+                self._say_refused(batch, outcome)
             return Action(ActionKind.OK)
         if kind is ActionKind.REAUTH:
             return outcome.action

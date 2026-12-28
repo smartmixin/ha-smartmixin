@@ -58,7 +58,7 @@ async def test_a_value_reported_again_is_a_record(hass, server, sensors, station
     assert [r["time"] - NOW for r in server.records] == [0, 16, 32, 48]
 
 
-async def test_the_states_already_there(hass, server, sensors, station, advance):
+async def test_the_states_already_there(hass, server, sensors, station, advance, just_added):
     """A sensor that reports once an hour is in the first record all the same."""
     sensors("temperature", 4.2)
     sensors("rain", 100)

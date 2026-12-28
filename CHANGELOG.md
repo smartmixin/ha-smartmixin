@@ -16,12 +16,13 @@ All notable changes to this integration are documented here. The format follows
 ### Changed
 
 - An outage longer than what the recorder keeps is filled with hourly averages.
+- A station that was already used on SmartMixin before it is added here goes on from now, unless
+  you send its past readings too.
 
 ### Fixed
 
 - The first rain after a dry spell longer than what the recorder keeps was not counted when it
   fell while Home Assistant or SmartMixin was away.
-
 - On a slow internet connection, sending what the recorder kept during an outage could be cut
   short and start again without end.
 

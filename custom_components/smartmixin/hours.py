@@ -8,11 +8,16 @@ import math
 from collections.abc import AsyncIterator, Iterable, Mapping
 from datetime import datetime
 from typing import Final, Literal, NamedTuple
+from zoneinfo import ZoneInfo
 
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.db_schema import Statistics, StatisticsMeta
 from homeassistant.components.recorder.models import StatisticMeanType
-from homeassistant.components.recorder.statistics import get_metadata, statistics_during_period
+from homeassistant.components.recorder.statistics import (
+    STATISTIC_UNIT_TO_UNIT_CONVERTER,
+    get_metadata,
+    statistics_during_period,
+)
 from homeassistant.components.recorder.util import session_scope
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
@@ -21,14 +26,17 @@ from sqlalchemy import func
 from . import contract
 from .builder import Observation, Record, Source
 from .convert import UnusableStateError, convert
+from .counters import RAIN, STRIKES, Counter
 
 HOUR_S: Final = 3600
-# Read in pieces: years of a station are a million numbers.
-PIECE_S = 30 * 24 * HOUR_S
+# Read in pieces: years of a station are a million numbers. Two full requests.
+PIECE_S = 2 * contract.MAX_RECORDS * HOUR_S
 # How far back to look for the last total of a counter.
 LOOK_BACK_S: Final = 24 * HOUR_S
+# How many totals a counter needs to go on: a reset may be held for one.
+TOTALS_BEFORE: Final = 3
 
-type Column = Literal["mean", "max", "change", "state"]
+type Column = Literal["mean", "max", "state"]
 
 
 class Hours(NamedTuple):
@@ -51,7 +59,9 @@ def _column(field: str, mean: StatisticMeanType | None) -> Column | None:
     """What an hour says of a field, if anything."""
     spec = contract.FIELDS[field]
     if spec.shape == "increment":
-        return "change"
+        # Not "change": for Home Assistant, a gauge that shows 0 for a moment was reset, and what
+        # it shows afterwards is rain again.
+        return "state"
     if spec.shape != "instant":
         return None
     if spec.unit == "°" and mean is not StatisticMeanType.CIRCULAR:
@@ -68,11 +78,61 @@ def _rows(
     if metadata is None:
         return [], None
     unit, unit_class = metadata[1]["unit_of_measurement"], metadata[1]["unit_class"]
+    if unit_class is None and (converter := STATISTIC_UNIT_TO_UNIT_CONVERTER.get(unit)):
+        unit_class = converter.UNIT_CLASS
     as_stored = {unit_class: unit} if unit_class and unit else None
     rows = statistics_during_period(
         hass, _utc(start), _utc(end), {entity_id}, "hour", as_stored, set(columns)
     )
     return rows.get(entity_id, []), unit
+
+
+def _totals_before(hass: HomeAssistant, entity_id: str, at: float) -> list[tuple[float, float]]:
+    """The last totals of a counter, however old, with when each hour ended."""
+    with session_scope(hass=hass, read_only=True) as session:
+        rows = (
+            session.query(Statistics.start_ts, Statistics.state)
+            .join(StatisticsMeta, Statistics.metadata_id == StatisticsMeta.id)
+            .filter(StatisticsMeta.statistic_id == entity_id)
+            .filter(Statistics.start_ts < at, Statistics.state.is_not(None))
+            .order_by(Statistics.start_ts.desc())
+            .limit(TOTALS_BEFORE)
+            .all()
+        )
+    return [(start + HOUR_S, state) for start, state in reversed(rows)]
+
+
+def _value(field: str, value: float | None, unit: str | None) -> float | int | None:
+    if value is None:
+        return None
+    try:
+        return convert(field, str(value), unit)
+    except UnusableStateError:
+        return None
+
+
+def _amounts(
+    hass: HomeAssistant,
+    entity_id: str,
+    source: Source,
+    unit: str | None,
+    start: float,
+    totals: Iterable[tuple[float, float | None]],
+) -> dict[int, float | int]:
+    """What a counter rose by in each hour, with the rules of the live readings."""
+    integer = contract.FIELDS[source.field].integer
+    counter = Counter(
+        STRIKES if integer else RAIN, daily=source.daily, zone=ZoneInfo(hass.config.time_zone)
+    )
+    amounts: dict[int, float | int] = {}
+    for end, total in [*_totals_before(hass, entity_id, start), *totals]:
+        if (value := _value(source.field, total, unit)) is None:
+            continue
+        # The last second of the hour: midnight would be the next day.
+        amount = counter.advance(value, int(end) - 1)
+        if amount is not None and end > start:
+            amounts[int(end)] = int(amount) if integer else amount
+    return amounts
 
 
 def _read(
@@ -86,7 +146,7 @@ def _read(
     found: dict[int, dict[str, float | int]] = {}
     for entity_id, entity in entities.items():
         columns = {
-            source.field: column
+            source: column
             for source in sources
             if source.entity == entity
             and (column := _column(source.field, means.get(entity_id))) is not None
@@ -94,24 +154,21 @@ def _read(
         if entity_id not in means or not columns:
             continue
         rows, unit = _rows(hass, entity_id, *hours, columns.values())
-        for row in rows:
-            for field, column in columns.items():
-                value = row.get(column)
-                if value is None:
-                    continue
-                if column == "change":
-                    value = max(value, 0)  # a correction is not rain
-                try:
-                    amount = convert(field, str(value), unit)
-                except UnusableStateError:
-                    continue
-                found.setdefault(int(row["start"]) + HOUR_S, {})[field] = amount
+        for source, column in columns.items():
+            values: dict[int, float | int | None]
+            if column == "state":
+                totals = [(row["start"] + HOUR_S, row.get("state")) for row in rows]
+                values = _amounts(hass, entity_id, source, unit, hours.start, totals)
+            else:
+                values = {
+                    int(row["start"]) + HOUR_S: _value(source.field, row.get(column), unit)
+                    for row in rows
+                }
+            for time, value in values.items():
+                if value is not None:
+                    found.setdefault(time, {})[source.field] = value
     return [
-        Record(
-            time,
-            HOUR_S,
-            {field: found[time][field] for field in contract.FIELDS if field in found[time]},
-        )
+        Record(time, HOUR_S, {f: found[time][f] for f in contract.FIELDS if f in found[time]})
         for time in sorted(found)
     ]
 
@@ -142,6 +199,12 @@ def last_total(hass: HomeAssistant, entity_id: str, entity: str, at: float) -> O
     return None
 
 
+def seam(oldest_state: float) -> int:
+    """Where the hours end and the details start: an hour at least after the first state that
+    the recorder has, for each sensor to have spoken."""
+    return _hour_from(oldest_state) + HOUR_S
+
+
 async def async_hours(
     hass: HomeAssistant, entities: Mapping[str, str], start: float, end: float
 ) -> Hours | None:
@@ -151,8 +214,7 @@ async def async_hours(
     recorder = get_instance(hass)
     oldest = recorder.states_manager.oldest_ts
     if oldest is not None:
-        # An hour at least, for each sensor to have spoken.
-        end = min(_hour_from(oldest) + HOUR_S, end)
+        end = min(seam(oldest), end)
     hours = await recorder.async_add_executor_job(
         _there_are, hass, list(entities), _hour_from(start), end
     )

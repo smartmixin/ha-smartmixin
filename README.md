@@ -48,6 +48,8 @@ your answers; the channels of the rooms and probes do not change.
   they go. An hour gives the average of each measure, the strongest gust and the amount of rain.
   A new station gets its past first, then the live readings: a few minutes for several years. One
   that already has readings on SmartMixin gets what came before them, between the live uploads.
+  Past outdoor readings are public too, as if each sensor had always been where it is now. A
+  station added with the first beta sends its past once you say so in "Configure".
 - Long-term statistics only exist for sensors with a state class. The direction of the wind also
   needs the one made for angles (`measurement_angle`).
 - Rain and lightning are counted as SmartMixin does for a station that uploads directly:
