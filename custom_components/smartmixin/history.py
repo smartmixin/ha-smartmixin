@@ -19,6 +19,7 @@ from homeassistant.core import HomeAssistant, State
 from homeassistant.util import dt as dt_util
 
 from .builder import Observation
+from .hours import last_total
 
 # Read in pieces: ten days of a station are a million states.
 WINDOW_S = 6 * 3600
@@ -115,6 +116,9 @@ def _read(hass: HomeAssistant, gap: _Gap, start: float, end: float, is_first: bo
             if not known and (now := gap.current.get(entity_id)) and now.since <= start:
                 # Purged: it has not changed for longer than the recorder remembers.
                 known = [now.seen._replace(at=now.since)]
+            if not known and (total := last_total(hass, entity_id, entities[entity_id], start)):
+                # Purged too, and it has changed since.
+                known = [total]
         before += known
     seen += fell_silent
     seen.sort(key=lambda observation: observation.at)
@@ -189,6 +193,17 @@ def is_converting(hass: HomeAssistant) -> bool:
     return bool(get_instance(hass).migration_in_progress)
 
 
+def oldest_state(hass: HomeAssistant) -> float | None:
+    """From when the recorder has the details."""
+    return get_instance(hass).states_manager.oldest_ts
+
+
+async def async_written(hass: HomeAssistant) -> None:
+    """Waits for what happened just now, still on its way to the database."""
+    async with asyncio.timeout(WRITTEN_TIMEOUT_S):
+        await get_instance(hass).async_block_till_done()
+
+
 async def async_read(
     hass: HomeAssistant,
     entities: Mapping[str, str],
@@ -203,9 +218,7 @@ async def async_read(
     have said nothing for ``max_age_s``. With a clock behind ``start``, still says how the
     entities were then. Raises what the database raises, and TimeoutError."""
     recorder = get_instance(hass)
-    # What happened just now is still on its way to the database.
-    async with asyncio.timeout(WRITTEN_TIMEOUT_S):
-        await recorder.async_block_till_done()
+    await async_written(hass)
     gap = _Gap(entities, counters, current, end, max_age_s)
     is_first = True
     while is_first or start < end:

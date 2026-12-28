@@ -44,8 +44,10 @@ from homeassistant.helpers.event import (
 
 from .api import Action, ActionKind, Outcome, ServerState, SmartMixinClient
 from .builder import Observation, Record, RecordBuilder, Source, replay
+from .const import CONF_PAST_READINGS
 from .contract import FIELDS
-from .history import Current, async_read, is_converting
+from .history import Current, async_read, async_written, is_converting, oldest_state
+from .hours import async_hours, async_read_hours
 from .mapping import follow_twins, sources_of
 from .refusals import explain
 from .repairs import clear_issues, set_issue
@@ -321,14 +323,27 @@ class Uploader:
     async def _async_catch_up(self, state: ServerState) -> bool | None:
         """Sends what the recorder kept since the last record the server has, then makes the
         builder of the live states, from where it stands. None: go on. Else as ``_async_drain``."""
+        previous, start = state.newest, self._start_of_catch_up(state)
+        await async_written(self._hass)
+        if hours := await async_hours(self._hass, self._entities, start, self._started_at):
+            async for records in async_read_hours(
+                self._hass, self._entities, self._sources, *hours
+            ):
+                self._queue.extend(records)
+                previous = records[-1].time
+                stop = await self._async_send_past(state)
+                if stop is not None:
+                    return stop
+            start = hours.end
+        elif state.newest is None:
+            # Nothing before, not even how the entities were.
+            start = max(start, (oldest_state(self._hass) or self._started_at) - 1)
         builder = RecordBuilder(
             self._sources,
             zone=ZoneInfo(self._hass.config.time_zone),
-            previous_time=state.newest,
+            previous_time=previous,
             floor_s=state.min_record_interval_s,
         )
-        # What happened before the user added the station is another matter.
-        start = self._entry.created_at.timestamp() if state.newest is None else state.newest
         async for window in async_read(
             self._hass,
             self._entities,
@@ -345,12 +360,9 @@ class Uploader:
                 self._queue.append(record)
                 if len(self._queue) % 100 == 0:
                     await asyncio.sleep(0)  # let the rest of Home Assistant work
-            if not self._queue:
-                continue
-            stop = await self._async_drain(state)
+            stop = await self._async_send_past(state)
             if stop is not None:
                 return stop
-            await asyncio.sleep(state.min_post_interval_s)
         for entity_id, entity in self._entities.items():
             now = self._current.get(entity_id)
             away = Observation(self._started_at, entity, STATE_UNAVAILABLE, None)
@@ -363,6 +375,25 @@ class Uploader:
         self._set_timer()
         self._note("history", False)
         return None
+
+    def _start_of_catch_up(self, state: ServerState) -> float:
+        if state.newest is not None:
+            return state.newest
+        if not self._entry.options.get(CONF_PAST_READINGS):
+            # What happened before the user added the station is another matter.
+            return self._entry.created_at.timestamp()
+        if state.backfill_max_days is None:
+            return 0
+        return self._started_at - state.backfill_max_days * 24 * 3600
+
+    async def _async_send_past(self, state: ServerState) -> bool | None:
+        """A piece of the past, then a pause. As ``_async_drain``."""
+        if not self._queue:
+            return None
+        stop = await self._async_drain(state)
+        if stop is None:
+            await asyncio.sleep(state.min_post_interval_s)
+        return stop
 
     async def _async_send(self, state: ServerState) -> bool:
         """Sends the live records as they come, until ``_async_drain`` says to stop."""

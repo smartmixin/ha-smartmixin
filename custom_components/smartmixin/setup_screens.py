@@ -16,6 +16,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntryBaseFlow, ConfigFlowResult
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     DeviceSelector,
     DeviceSelectorConfig,
     SelectOptionDict,
@@ -26,7 +27,7 @@ from homeassistant.helpers.selector import (
 from homeassistant.helpers.translation import async_get_translations
 from homeassistant.util.unit_system import METRIC_SYSTEM
 
-from .const import DOMAIN
+from .const import CONF_PAST_READINGS, DOMAIN
 from .mapping import (
     CONF_SOURCES,
     Decision,
@@ -420,7 +421,15 @@ class SetupScreens(ConfigEntryBaseFlow):
         if user_input is None:
             return self.async_show_form(
                 step_id="summary",
-                data_schema=vol.Schema({}),
+                data_schema=vol.Schema(
+                    {
+                        # A station of the first version was not asked.
+                        vol.Required(
+                            CONF_PAST_READINGS,
+                            default=self._former.get(CONF_PAST_READINGS, not self._former),
+                        ): BooleanSelector()
+                    }
+                ),
                 description_placeholders={"content": await self._async_describe(decision)},
                 last_step=True,
             )
@@ -430,6 +439,7 @@ class SetupScreens(ConfigEntryBaseFlow):
                 CONF_PLACES: self._answers,
                 CONF_CHOSEN: self._chosen,
                 CONF_NO_RAIN: self._no_rain,
+                CONF_PAST_READINGS: user_input[CONF_PAST_READINGS],
                 CONF_SOURCES: [
                     {"entity": s.entity, "field": s.field, "daily": s.daily}
                     for s in decision.sources
