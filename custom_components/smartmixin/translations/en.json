@@ -84,7 +84,13 @@
       },
       "summary": {
         "title": "What will be sent",
-        "description": "{content}"
+        "description": "{content}",
+        "data": {
+          "past_readings": "Send past readings too"
+        },
+        "data_description": {
+          "past_readings": "Home Assistant already has some: every reading of the last days (ten, unless you changed that), and before that one average an hour, as far back as it goes. Past outdoor readings are public too, as if each sensor had always been where it is now."
+        }
       }
     },
     "error": {
@@ -161,7 +167,13 @@
       },
       "summary": {
         "title": "What will be sent",
-        "description": "{content}"
+        "description": "{content}",
+        "data": {
+          "past_readings": "Send past readings too"
+        },
+        "data_description": {
+          "past_readings": "Home Assistant already has some: every reading of the last days (ten, unless you changed that), and before that one average an hour, as far back as it goes. Past outdoor readings are public too, as if each sensor had always been where it is now."
+        }
       }
     },
     "error": {

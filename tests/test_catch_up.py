@@ -62,6 +62,7 @@ async def test_a_station_that_never_uploaded_starts_now(
     hass,
     server,
     station,
+    just_added,
     past,
     advance,
 ):
@@ -367,3 +368,18 @@ async def test_rain_just_before_the_end_of_a_window(
         (-3601, 0.6),
         (-1800, 0.0),
     ]
+
+
+async def test_a_gauge_at_zero_when_the_uploads_stopped(server, station, past, advance):
+    server.state["newest"] = NOW - 1000
+    await past(
+        [
+            (-2 * 3600, "rain", 40.0),
+            (-1030, "rain", 0.0),
+            (-970, "rain", 40.0),
+            (-600, "rain", 40.2),
+        ]
+    )
+    await station.load(wait=False)
+    await advance(60)
+    assert rain(server) == 0.2

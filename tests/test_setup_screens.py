@@ -710,3 +710,43 @@ def test_every_field_has_a_name():
         assert key in names, field
         text = texts("en")[f"selector.field.options.{key}"]
         assert ("{n}" in text) == (channel is not None), field
+
+
+async def test_the_past_is_sent_unless_the_user_says_no(hass, add, device):
+    garden, _ = device("Garden", "temperature")
+    form = await add()
+    await form.fill(devices=[garden])
+    await form.fill(place="outdoor")
+    assert form.step == "summary"
+    assert form.field("past_readings") == (True, [])
+    await form.fill()
+    assert form.result["options"]["past_readings"] is True
+
+
+async def test_the_past_refused_stays_so(hass, add, change, device):
+    garden, _ = device("Garden", "temperature")
+    form = await add()
+    await form.fill(devices=[garden])
+    await form.fill(place="outdoor")
+    await form.fill(past_readings=False)
+    assert form.result["options"]["past_readings"] is False
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    form = await change(entry)
+    await form.fill(devices=[garden])
+    await form.fill(place="outdoor")
+    assert form.field("past_readings") == (False, [])
+
+
+async def test_a_station_of_the_first_version_was_not_asked(hass, add, change, device):
+    garden, _ = device("Garden", "temperature")
+    form = await add()
+    await form.fill(devices=[garden])
+    await form.fill(place="outdoor")
+    await form.fill()
+    (entry,) = hass.config_entries.async_entries(DOMAIN)
+    options = {k: v for k, v in entry.options.items() if k != "past_readings"}
+    hass.config_entries.async_update_entry(entry, options=options)
+    form = await change(entry)
+    await form.fill(devices=[garden])
+    await form.fill(place="outdoor")
+    assert form.field("past_readings") == (False, [])

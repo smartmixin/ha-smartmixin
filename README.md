@@ -28,7 +28,7 @@ Settings → Devices & services → Add integration → SmartMixin.
 3. **Places:** where the other sensors are: outdoors, indoors, another room, in the ground...
 4. **Rain gauge:** which counter, and when it starts again from zero.
 5. **Summary:** what will be public, what only you will see, and what is not sent, with the
-   reason.
+   reason. And whether to send past readings too.
 
 Only sensors that belong to a device can be chosen, and Home Assistant lists the devices by what
 their sensors say they measure: one that only gives a UV index without saying so is not offered.
@@ -42,7 +42,19 @@ your answers; the channels of the rooms and probes do not change.
 - A record each time the station reports, 15 seconds apart at least, sent every minute.
 - **After a restart of Home Assistant or an internet outage**, what the recorder kept meanwhile
   is sent first. Nothing to do. The recorder keeps ten days by default (`purge_keep_days`), and
-  must not exclude the sensors you send.
+  must not exclude the sensors you send. What it no longer has of a longer outage is sent as one
+  average an hour.
+- **Past readings**, unless you say no: what the recorder has in detail (ten days by default),
+  and before that one average an hour from Home Assistant's long-term statistics, as far back as
+  they go. An hour gives the average of each measure, the strongest gust and the amount of rain.
+  A new station gets its past first, then the live readings: a few minutes for several years. One
+  that already has readings on SmartMixin gets what came before them, between the live uploads.
+  Past outdoor readings are public too, as if each sensor had always been where it is now. A
+  station added with the first beta sends its past once you say so in "Configure". For a station
+  that was used without Home Assistant before, say so when you add it: later, the time between
+  its last reading and the day you added it is not filled.
+- Long-term statistics only exist for sensors with a state class. The direction of the wind also
+  needs the one made for angles (`measurement_angle`).
 - Rain and lightning are counted as SmartMixin does for a station that uploads directly:
   resets, dropouts and corrections of the counters are not rain.
 - When something needs you (a new key, a wrong clock, a unit that does not fit), it is in

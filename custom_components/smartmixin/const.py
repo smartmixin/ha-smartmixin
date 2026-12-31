@@ -7,6 +7,8 @@ from typing import Final
 DOMAIN: Final = "smartmixin"
 # The User-Agent product token the server steers clients by.
 PRODUCT: Final = "ha-smartmixin"
+# An entry's option: send what came before the station, too.
+CONF_PAST_READINGS: Final = "past_readings"
 MIN_HA_VERSION: Final = "2026.3.0"
 # Development only: another ingest server, https, or http on this machine.
 SERVER_URL_ENV: Final = "SMARTMIXIN_SERVER_URL"

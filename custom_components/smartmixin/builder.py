@@ -144,16 +144,14 @@ class RecordBuilder:
 
     def seed(self, *states: Observation) -> None:
         """The states as they were at ``previous_time``, however old: where counters start from.
-        For a counter that was away then, first the last value it had."""
+        For a counter, first what it showed before, in time order: it may be at 0 for a moment,
+        or a little under its level."""
         for seen in states:
-            if not self._take(seen):
-                continue
-            for source in self._sources[seen.entity]:
-                if source.field in self._counters and source.field in self._values:
-                    value = self._values[source.field].value
-                    self._counters[source.field].advance(value, int(seen.at))
+            self._take(seen)
+            for field in self._read:
+                self._amount(field, int(seen.at))
+            self._read.clear()
         self._highest.clear()
-        self._read.clear()
         if self._previous_time is not None:
             for field in self._counters.keys() & self._values.keys():
                 self._counters[field].hold(self._previous_time)

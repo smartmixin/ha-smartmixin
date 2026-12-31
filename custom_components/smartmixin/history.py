@@ -19,12 +19,16 @@ from homeassistant.core import HomeAssistant, State
 from homeassistant.util import dt as dt_util
 
 from .builder import Observation
+from .hours import last_total
 
 # Read in pieces: ten days of a station are a million states.
 WINDOW_S = 6 * 3600
 # How far back to look for the last value of a counter that was away. Beyond, what it rose by
 # meanwhile belongs to no known day.
 LOOK_BACK_S = 24 * 3600
+# How far back to follow a counter, for what it shows next to be judged as if it had been followed
+# all along: a dropout, a reset not confirmed yet, a level that wavers.
+COUNTERS_BEFORE_S = 6 * 3600
 # When one of its commits fails, the recorder forgets those who wait for it. Long enough for
 # Home Assistant to finish starting: it writes nothing before.
 WRITTEN_TIMEOUT_S: Final = 600
@@ -40,7 +44,8 @@ class Current(NamedTuple):
 
 
 class Window(NamedTuple):
-    # As the entities were at its start; only for the first one.
+    # As the entities were at its start, and what the counters showed before; only for the first
+    # one.
     before: list[Observation]
     seen: list[Observation]
     until: float
@@ -100,6 +105,10 @@ def _read(hass: HomeAssistant, gap: _Gap, start: float, end: float, is_first: bo
             ]
         if not is_first:
             continue
+        if entity_id in counters:
+            at_start = state_changes_during_period(
+                hass, dt_util.utc_from_timestamp(start - COUNTERS_BEFORE_S), after, entity_id
+            ).get(entity_id, [])
         known = [observation(entity_id, state) for state in at_start]
         if entity_id in counters and not any(_is_number(o.state) for o in known):
             earlier = state_changes_during_period(
@@ -115,6 +124,9 @@ def _read(hass: HomeAssistant, gap: _Gap, start: float, end: float, is_first: bo
             if not known and (now := gap.current.get(entity_id)) and now.since <= start:
                 # Purged: it has not changed for longer than the recorder remembers.
                 known = [now.seen._replace(at=now.since)]
+            if not known and (total := last_total(hass, entity_id, entities[entity_id], start)):
+                # Purged too, and it has changed since.
+                known = [total]
         before += known
     seen += fell_silent
     seen.sort(key=lambda observation: observation.at)
@@ -189,6 +201,32 @@ def is_converting(hass: HomeAssistant) -> bool:
     return bool(get_instance(hass).migration_in_progress)
 
 
+def oldest_state(hass: HomeAssistant) -> float | None:
+    """From when the recorder has the details."""
+    return get_instance(hass).states_manager.oldest_ts
+
+
+async def async_written(hass: HomeAssistant) -> None:
+    """Waits for what happened just now, still on its way to the database. Raises TimeoutError."""
+    async with asyncio.timeout(WRITTEN_TIMEOUT_S):
+        await get_instance(hass).async_block_till_done()
+
+
+async def async_read_window(
+    hass: HomeAssistant,
+    entities: Mapping[str, str],
+    counters: Collection[str],
+    current: Mapping[str, Current],
+    start: float,
+    end: float,
+    now: float,
+    max_age_s: float,
+) -> Window:
+    """One window of the past, by itself. As ``async_read``, with ``current`` at ``now``."""
+    gap = _Gap(entities, counters, current, now, max_age_s)
+    return await get_instance(hass).async_add_executor_job(_read, hass, gap, start, end, True)
+
+
 async def async_read(
     hass: HomeAssistant,
     entities: Mapping[str, str],
@@ -201,11 +239,8 @@ async def async_read(
     """What was seen after ``start`` and up to ``end``. ``entities``: the registry's id by
     entity_id. ``counters``: the entity_ids of those that count; the others are away once they
     have said nothing for ``max_age_s``. With a clock behind ``start``, still says how the
-    entities were then. Raises what the database raises, and TimeoutError."""
+    entities were then. After ``async_written``. Raises what the database raises."""
     recorder = get_instance(hass)
-    # What happened just now is still on its way to the database.
-    async with asyncio.timeout(WRITTEN_TIMEOUT_S):
-        await recorder.async_block_till_done()
     gap = _Gap(entities, counters, current, end, max_age_s)
     is_first = True
     while is_first or start < end:
